@@ -1,4 +1,5 @@
 ﻿using AI_Data_Analyzer.Models;
+using AI_Data_Analyzer.Services;
 using ClosedXML.Excel;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.VisualBasic.FileIO;
@@ -54,8 +55,10 @@ namespace AI_Data_Analyzer.Controllers
         /// <summary>
         /// Reads the first worksheet of an .xlsx stream into rows of cells,
         /// producing the same shape as ParseCsv so all downstream logic is shared.
+        /// Real Excel numbers are also returned in <paramref name="numbers"/>, so they are
+        /// never re-read from text (where 1.234 could be mistaken for 1234).
         /// </summary>
-        private static List<string[]> ParseXlsx(Stream stream)
+        private static List<string[]> ParseXlsx(Stream stream, List<double?[]> numbers)
         {
             var rows = new List<string[]>();
 
@@ -73,12 +76,24 @@ namespace AI_Data_Analyzer.Controllers
             foreach (var row in range.Rows())
             {
                 var cells = new string[colCount];
+                var rowNumbers = new double?[colCount];
                 for (int c = 1; c <= colCount; c++)
                 {
-                    // GetString() returns the displayed text; cached for formulas.
-                    cells[c - 1] = row.Cell(c).GetString().Trim();
+                    var cell = row.Cell(c);
+                    var value = cell.Value;
+                    if (value.IsNumber)
+                    {
+                        double number = value.GetNumber();
+                        rowNumbers[c - 1] = number;
+                        cells[c - 1] = number.ToString(CultureInfo.InvariantCulture);
+                    }
+                    else
+                    {
+                        cells[c - 1] = cell.GetString().Trim();
+                    }
                 }
                 rows.Add(cells);
+                numbers.Add(rowNumbers);
             }
 
             return rows;
@@ -129,6 +144,42 @@ namespace AI_Data_Analyzer.Controllers
             return null;
         }
 
+        /// <summary>
+        /// Gives every column a unique, non-empty name, since columns are keyed by name later:
+        /// a second "Total" becomes "Total (2)" and a blank header becomes "Column 3".
+        /// </summary>
+        private static string[] MakeUniqueHeaders(string[] headers, List<string> notes)
+        {
+            var taken = new HashSet<string>(headers, StringComparer.OrdinalIgnoreCase);
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var result = new string[headers.Length];
+
+            for (int i = 0; i < headers.Length; i++)
+            {
+                bool blank = string.IsNullOrWhiteSpace(headers[i]);
+                var baseName = blank ? $"Column {i + 1}" : headers[i];
+                var name = baseName;
+
+                // Skip names that already belong to another column in the file.
+                if (blank ? taken.Contains(name) || used.Contains(name) : used.Contains(name))
+                {
+                    int n = 2;
+                    do name = $"{baseName} ({n++})";
+                    while (taken.Contains(name) || used.Contains(name));
+                }
+
+                used.Add(name);
+                result[i] = name;
+
+                if (blank)
+                    notes.Add($"Column {i + 1} had no header, so it is shown as \"{name}\".");
+                else if (name != headers[i])
+                    notes.Add($"\"{headers[i]}\" appears more than once, so column {i + 1} is shown as \"{name}\".");
+            }
+
+            return result;
+        }
+
         [HttpPost]
         public async Task<IActionResult> Upload(IFormFile file)
         {
@@ -155,6 +206,7 @@ namespace AI_Data_Analyzer.Controllers
             // Parse into a common shape: rows of cells. Delimiter only applies to CSV.
             char delimiter = ',';
             List<string[]> allRows;
+            var excelNumbers = new List<double?[]>(); // stays empty for CSV
             try
             {
                 if (isCsv)
@@ -180,7 +232,7 @@ namespace AI_Data_Analyzer.Controllers
                 else
                 {
                     ms.Position = 0;
-                    allRows = ParseXlsx(ms);
+                    allRows = ParseXlsx(ms, excelNumbers);
                 }
             }
             catch (Exception)
@@ -209,72 +261,100 @@ namespace AI_Data_Analyzer.Controllers
                 return View();
             }
 
-            // Preview: header + first 5 data rows, rebuilt as display strings
-            var preview = allRows
-                .Take(Math.Min(allRows.Count, 6))
-                .Select(cells => string.Join(delimiter, cells))
-                .ToList();
+            var notes = new List<string>();
+            headers = MakeUniqueHeaders(headers, notes);
+            allRows[0] = headers;
 
             // Profiling
             var missingPerColumn = headers.ToDictionary(h => h, h => 0);
             var numericColumns = new List<string>();
             var textColumns = new List<string>();
 
+            // Real Excel numbers are used as they are; only text needs its format worked out.
+            double? ExcelNumber(int row, int col) =>
+                row + 1 < excelNumbers.Count ? excelNumbers[row + 1][col] : null;
+
+            var textValues = new List<string>[headers.Length];
+            var styles = new DecimalStyle[headers.Length];
+
             for (int col = 0; col < headers.Length; col++)
             {
-                bool isNumeric = true;
+                textValues[col] = new List<string>();
 
-                foreach (var cells in dataRows)
+                for (int row = 0; row < dataRows.Count; row++)
                 {
+                    var cells = dataRows[row];
                     if (col >= cells.Length || string.IsNullOrWhiteSpace(cells[col]))
-                    {
                         missingPerColumn[headers[col]]++;
-                        continue;
-                    }
-
-                    if (!double.TryParse(cells[col], NumberStyles.Any, CultureInfo.InvariantCulture, out _))
-                        isNumeric = false;
+                    else if (ExcelNumber(row, col) == null)
+                        textValues[col].Add(cells[col]);
                 }
 
-                if (isNumeric) numericColumns.Add(headers[col]);
-                else textColumns.Add(headers[col]);
+                styles[col] = NumberFormatDetector.Detect(textValues[col]);
             }
 
-            // Build series (for dropdown chart)
-            int maxPoints = 100;
+            // Columns that settle their own format help decide the unclear ones.
+            bool fileUsesDot = styles.Contains(DecimalStyle.Dot);
+            bool fileUsesComma = styles.Contains(DecimalStyle.Comma);
 
-            var headerIndex = headers
-                .Select((h, idx) => new { h, idx })
-                .ToDictionary(x => x.h, x => x.idx);
+            // Chart series: one slot per row, with null for missing values so that
+            // every point stays on its own row.
+            const int maxPoints = 100;
+            int pointCount = Math.Min(dataRows.Count, maxPoints);
+            var seriesLabels = Enumerable.Range(1, pointCount).Select(n => n.ToString()).ToList();
+            var numericSeries = new Dictionary<string, List<double?>>();
 
-            var numericSeries = new Dictionary<string, List<double>>();
-            foreach (var colName in numericColumns)
-                numericSeries[colName] = new List<double>();
-
-            var seriesLabels = new List<string>();
-
-            int point = 0;
-            foreach (var cells in dataRows.Take(maxPoints))
+            for (int col = 0; col < headers.Length; col++)
             {
-                bool anyValueAdded = false;
-
-                foreach (var colName in numericColumns)
+                bool assumed = false;
+                if (styles[col] == DecimalStyle.Unknown && NumberFormatDetector.HasAmbiguous(textValues[col]))
                 {
-                    if (!headerIndex.TryGetValue(colName, out int colIndex)) continue;
-                    if (colIndex >= cells.Length) continue;
-
-                    if (double.TryParse(cells[colIndex], NumberStyles.Any, CultureInfo.InvariantCulture, out var v))
+                    if (fileUsesDot != fileUsesComma)
                     {
-                        numericSeries[colName].Add(v);
-                        anyValueAdded = true;
+                        styles[col] = fileUsesDot ? DecimalStyle.Dot : DecimalStyle.Comma;
+                    }
+                    else
+                    {
+                        styles[col] = NumberFormatDetector.AssumeThousands(textValues[col]);
+                        assumed = true;
                     }
                 }
 
-                if (anyValueAdded)
+                bool isNumeric = missingPerColumn[headers[col]] < dataRows.Count
+                    && textValues[col].All(v => NumberFormatDetector.TryParse(v, styles[col], out _));
+
+                if (!isNumeric)
                 {
-                    seriesLabels.Add((point + 1).ToString());
-                    point++;
+                    textColumns.Add(headers[col]);
+                    if (styles[col] == DecimalStyle.Mixed)
+                        notes.Add($"\"{headers[col]}\" mixes decimal commas and decimal dots, so it is treated as text.");
+                    continue;
                 }
+
+                numericColumns.Add(headers[col]);
+
+                // Show how separators were read, so a wrong guess is visible.
+                var example = textValues[col].FirstOrDefault(v => v.Contains('.') || v.Contains(','));
+                if (example != null && NumberFormatDetector.TryParse(example, styles[col], out var exampleValue))
+                {
+                    var reading = exampleValue.ToString(CultureInfo.InvariantCulture);
+                    if (assumed)
+                        notes.Add($"\"{headers[col]}\": {example} is read as {reading}. This is a guess, because the file doesn't make the format clear.");
+                    else if (example != reading)
+                        notes.Add($"\"{headers[col]}\": {example} is read as {reading}.");
+                }
+
+                var points = new List<double?>(pointCount);
+                for (int row = 0; row < pointCount; row++)
+                {
+                    var cells = dataRows[row];
+                    double? point = ExcelNumber(row, col);
+                    if (point == null && col < cells.Length
+                        && NumberFormatDetector.TryParse(cells[col], styles[col], out var parsed))
+                        point = parsed;
+                    points.Add(point);
+                }
+                numericSeries[headers[col]] = points;
             }
 
             // Default selection (avoid "time" if possible)
@@ -289,7 +369,6 @@ namespace AI_Data_Analyzer.Controllers
                 RowCount = dataRows.Count,
                 ColumnCount = headers.Length,
                 Headers = headers.ToList(),
-                PreviewLines = preview,
                 PreviewRows = allRows.Take(Math.Min(allRows.Count, 6)).ToList(),
 
                 MissingValuesPerColumn = missingPerColumn,
@@ -299,10 +378,9 @@ namespace AI_Data_Analyzer.Controllers
 
                 SeriesLabels = seriesLabels,
                 NumericSeries = numericSeries,
-                SelectedChartColumn = selected
+                SelectedChartColumn = selected,
+                ReadingNotes = notes
             };
-
-            vm.Delimiter = delimiter;
 
             return View("Details", vm);
         }

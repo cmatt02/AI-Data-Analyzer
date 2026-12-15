@@ -2,7 +2,6 @@
 
 @{
     ViewData["Title"] = "Dataset Details";
-    var previewLines = Model?.PreviewLines ?? new List<string>();
 }
 
 <div class="container py-4" style="max-width: 1100px;">
@@ -204,6 +203,20 @@
                         <strong>Text Columns:</strong>
                         @string.Join(", ", Model.TextColumns)
                     </div>
+
+                    @if (Model.ReadingNotes.Any())
+                    {
+                        <hr />
+                        <div class="small">
+                            <strong>How this file was read</strong>
+                            <ul class="text-muted ps-3 mb-0">
+                                @foreach (var note in Model.ReadingNotes)
+                                {
+                                    <li>@note</li>
+                                }
+                            </ul>
+                        </div>
+                    }
                 </div>
             </div>
 
@@ -260,7 +273,7 @@
                         numericColumns: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.NumericColumns)),
                         textColumns: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.TextColumns)),
                         missingValuesPerColumn: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.MissingValuesPerColumn)),
-                        sampleRows: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.PreviewLines))
+                        sampleRows: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.PreviewRows))
                         };
 
                     btn.addEventListener('click', async function () {

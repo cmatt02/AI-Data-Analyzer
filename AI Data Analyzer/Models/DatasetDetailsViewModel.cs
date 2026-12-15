@@ -10,10 +10,7 @@
 
         public List<string> Headers { get; set; } = new();
 
-        // Legacy: joined preview strings (kept for compatibility with the AI insights payload).
-        public List<string> PreviewLines { get; set; } = new();
-
-        // New: preview rows already split into cells — safe for quoted-comma fields.
+        // Header + first rows, already split into cells — safe for quoted-comma fields.
         public List<string[]> PreviewRows { get; set; } = new();
 
         public int TotalMissingValues { get; set; }
@@ -21,8 +18,10 @@
         public List<string> NumericColumns { get; set; } = new();
         public string SelectedChartColumn { get; set; } = "";
         public List<string> TextColumns { get; set; } = new();
-        public Dictionary<string, List<double>> NumericSeries { get; set; } = new();
+        // One entry per row; null means the value is missing.
+        public Dictionary<string, List<double?>> NumericSeries { get; set; } = new();
         public List<string> SeriesLabels { get; set; } = new();
-        public char Delimiter { get; set; } = ',';
+        // How unclear headers and number formats were interpreted, shown to the user.
+        public List<string> ReadingNotes { get; set; } = new();
     }
 }

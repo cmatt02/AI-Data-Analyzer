@@ -1,4 +1,5 @@
 ﻿using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 
@@ -15,8 +16,8 @@ namespace AI_Data_Analyzer.Controllers
         public List<string> NumericColumns { get; set; } = new();
         public List<string> TextColumns { get; set; } = new();
         public Dictionary<string, int> MissingValuesPerColumn { get; set; } = new();
-        // A few sample rows (already trimmed by the client) for light context.
-        public List<string> SampleRows { get; set; } = new();
+        // Header + a few sample rows, split into cells, for light context.
+        public List<string[]> SampleRows { get; set; } = new();
     }
 
     public class InsightsController : Controller
@@ -105,6 +106,10 @@ namespace AI_Data_Analyzer.Controllers
             }
         }
 
+        // Keeps non-English text readable in the prompt; this JSON is never put in a page.
+        private static readonly JsonSerializerOptions SampleJson =
+            new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
         private static string BuildPrompt(InsightsRequest req)
         {
             var sb = new StringBuilder();
@@ -129,9 +134,10 @@ namespace AI_Data_Analyzer.Controllers
 
             if (req.SampleRows.Count > 0)
             {
-                sb.AppendLine("Sample rows (small excerpt):");
-                foreach (var r in req.SampleRows.Take(5))
-                    sb.AppendLine($"  {r}");
+                // JSON arrays keep cells apart even when a value contains a comma.
+                sb.AppendLine("Sample rows (small excerpt, header first, one JSON array per row):");
+                foreach (var r in req.SampleRows.Take(6))
+                    sb.AppendLine($"  {JsonSerializer.Serialize(r, SampleJson)}");
             }
 
             return sb.ToString();
