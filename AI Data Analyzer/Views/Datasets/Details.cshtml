@@ -1,4 +1,5 @@
-﻿@model DatasetDetailsViewModel
+﻿@using AI_Data_Analyzer.Services
+@model DatasetDetailsViewModel
 
 @{
     ViewData["Title"] = "Dataset Details";
@@ -47,6 +48,95 @@
             </div>
         </div>
     </div>
+
+    @if (Model.NumericStats.Any() || Model.TextStats.Any())
+    {
+        <div class="card shadow-sm mb-3">
+            <div class="card-header bg-white">
+                <div class="fw-semibold">Statistics</div>
+                <div class="small text-muted">Calculated from all @Model.RowCount rows. Numbers are written like 1,234.5.</div>
+            </div>
+            <div class="card-body p-0">
+                @if (Model.NumericStats.Any())
+                {
+                    <div class="table-responsive" style="max-height: 360px;">
+                        <table id="numericStatsTable" class="table table-sm table-hover mb-0 text-nowrap">
+                            <thead class="table-light sticky-top">
+                                <tr>
+                                    <th class="ps-3">Numeric column</th>
+                                    <th class="text-end">Values</th>
+                                    <th class="text-end">Mean</th>
+                                    <th class="text-end">Median</th>
+                                    <th class="text-end">Min</th>
+                                    <th class="text-end">Max</th>
+                                    <th class="text-end">Std dev</th>
+                                    <th class="text-end pe-3">Outliers</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var stat in Model.NumericStats)
+                                {
+                                    <tr>
+                                        <td class="ps-3">@stat.Column</td>
+                                        <td class="text-end">@stat.Count</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.Mean)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.Median)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.Min)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.Max)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.StdDev)</td>
+                                        <td class="text-end pe-3">@(stat.Outliers?.ToString() ?? "—")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="small text-muted px-3 py-2">
+                        Outliers are values far outside the middle half of the column (more than 1.5 × the interquartile range).
+                    </div>
+                }
+                @if (Model.TextStats.Any())
+                {
+                    <div class="table-responsive" style="max-height: 360px;">
+                        <table id="textStatsTable" class="table table-sm table-hover mb-0">
+                            <thead class="table-light sticky-top">
+                                <tr>
+                                    <th class="ps-3">Text column</th>
+                                    <th class="text-end">Values</th>
+                                    <th class="text-end">Unique</th>
+                                    <th class="ps-4 pe-3">Most common</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var stat in Model.TextStats)
+                                {
+                                    <tr>
+                                        <td class="ps-3">@stat.Column</td>
+                                        <td class="text-end">@stat.Count</td>
+                                        <td class="text-end">@stat.Unique</td>
+                                        <td class="ps-4 pe-3">
+                                            @if (stat.Count == 0)
+                                            {
+                                                <span class="text-muted">No values</span>
+                                            }
+                                            else if (stat.Unique == stat.Count)
+                                            {
+                                                <span class="text-muted">Every value is different</span>
+                                            }
+                                            else
+                                            {
+                                                @string.Join(", ", stat.MostCommon.Select(v =>
+                                                    $"{(v.Value.Length > 40 ? v.Value[..40] + "…" : v.Value)} ({v.Count})"))
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </div>
+    }
 
     <div class="row g-3">
         <!-- Left: Data preview + charts -->
@@ -107,78 +197,245 @@
             <div class="card shadow-sm">
                 <div class="card-header bg-white">
                     <div class="fw-semibold">Charts</div>
-                    <div class="small text-muted">Auto charts (Chart.js)</div>
+                    <div class="small text-muted">Choose a chart type and a column</div>
                 </div>
                 <div class="card-body">
 
-                    @if (Model.NumericColumns != null && Model.NumericColumns.Any() && Model.NumericSeries != null && Model.NumericSeries.Any())
+                    @if (Model.NumericSeries.Any() || Model.Categories.Any())
                     {
-                        <div class="d-flex align-items-center justify-content-between mb-2">
-                            <div class="fw-semibold">Line Chart</div>
+                        var hasNumeric = Model.NumericSeries.Any();
 
-                            <select id="chartColumnSelect" class="form-select form-select-sm" style="max-width: 220px;">
-                                @foreach (var col in Model.NumericColumns)
-                                {
-                                    <option value="@col" selected="@(col == Model.SelectedChartColumn)">
-                                        @col
-                                    </option>
-                                }
-                            </select>
+                        <div class="d-flex flex-wrap gap-2 mb-3">
+                            <div>
+                                <label class="form-label small mb-1" for="chartTypeSelect">Chart</label>
+                                <select id="chartTypeSelect" class="form-select form-select-sm">
+                                    @if (hasNumeric)
+                                    {
+                                        <option value="histogram">Histogram</option>
+                                    }
+                                    @if (Model.Categories.Any())
+                                    {
+                                        <option value="bar">Bar by category</option>
+                                    }
+                                    @if (hasNumeric)
+                                    {
+                                        <option value="line">Line</option>
+                                    }
+                                </select>
+                            </div>
+                            <div data-charts="bar" hidden>
+                                <label class="form-label small mb-1" for="chartMeasureSelect">Show</label>
+                                <select id="chartMeasureSelect" class="form-select form-select-sm">
+                                    @if (hasNumeric)
+                                    {
+                                        <option value="total">Total</option>
+                                        <option value="average">Average</option>
+                                    }
+                                    <option value="rows">Number of rows</option>
+                                </select>
+                            </div>
+                            <div id="chartColumnGroup">
+                                <label class="form-label small mb-1" for="chartColumnSelect">Column</label>
+                                <select id="chartColumnSelect" class="form-select form-select-sm" style="max-width: 200px;">
+                                    @foreach (var col in Model.NumericSeries.Keys)
+                                    {
+                                        <option value="@col" selected="@(col == Model.SelectedChartColumn)">@col</option>
+                                    }
+                                </select>
+                            </div>
+                            <div data-charts="bar" hidden>
+                                <label class="form-label small mb-1" for="chartCategorySelect">Per</label>
+                                <select id="chartCategorySelect" class="form-select form-select-sm" style="max-width: 200px;">
+                                    @foreach (var col in Model.Categories.Keys)
+                                    {
+                                        <option value="@col">@col</option>
+                                    }
+                                </select>
+                            </div>
                         </div>
 
-                        <div style="height:260px;">
-                            <canvas id="mainChart"></canvas>
+                        <div id="chartBox" style="height:300px;">
+                            <canvas id="mainChart" role="img"></canvas>
                         </div>
+                        <div id="chartNote" class="small text-muted mt-2"></div>
 
                         <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
                         <script>
-                                                const labels = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.SeriesLabels));
-                                                const series = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.NumericSeries));
-                                                const initialColumn = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.SelectedChartColumn));
+                            (function () {
+                                const labels = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.SeriesLabels));
+                                const series = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.NumericSeries));
+                                const histograms = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Histograms));
+                                const categories = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Categories));
+                                const rowCount = @Model.RowCount;
 
-                                                const ctx = document.getElementById('mainChart');
-                                                let chart;
+                                const COLOR = '#2a78d6';
+                                const MAX_BARS = 15;
 
-                                                function renderChart(columnName) {
-                                                const values = series[columnName] || [];
+                                const byId = id => document.getElementById(id);
+                                const typeEl = byId('chartTypeSelect');
+                                const measureEl = byId('chartMeasureSelect');
+                                const columnEl = byId('chartColumnSelect');
+                                const categoryEl = byId('chartCategorySelect');
+                                const fmt = v => v.toLocaleString('en-US', { maximumSignificantDigits: 6 });
+                                const shorten = s => s.length > 24 ? s.slice(0, 23) + '…' : s;
+                                let chart = null;
 
-                                                if (chart) chart.destroy();
+                                // Spread of one column: how many values fall in each range.
+                                function histogram(column) {
+                                    const h = histograms[column];
+                                    if (!h) return null;
+                                    const single = h.Edges.length === h.Counts.length;
+                                    const total = h.Counts.reduce((a, b) => a + b, 0);
+                                    return {
+                                        type: 'bar',
+                                        title: 'Distribution of ' + column,
+                                        labels: h.Counts.map((_, i) => single ? fmt(h.Edges[i])
+                                            : fmt(h.Edges[i]) + ' – ' + fmt(h.Edges[i + 1])),
+                                        values: h.Counts,
+                                        xTitle: column, yTitle: 'Number of rows', wholeNumbers: true, histogram: true,
+                                        note: 'Based on ' + fmt(total) + ' values.' + (single ? '' : ' A value on a boundary counts in the higher range.')
+                                    };
+                                }
 
-                                                chart = new Chart(ctx, {
-                                                type: 'line',
-                                                data: {
-                                                labels: labels,
-                                                datasets: [{
-                                                label: columnName,
-                                                data: values,
-                                                tension: 0.25
-                                                }]
-                                                },
-                                                options: {
-                                                responsive: true,
-                                                maintainAspectRatio: false
+                                // One bar per category, largest first; the long tail is grouped as "Other".
+                                function bar(category, measure, column) {
+                                    const c = categories[category];
+                                    if (!c) return null;
+                                    const value = g => measure === 'rows' ? g.rows
+                                        : measure === 'total' ? (g.n ? g.sum : null)
+                                        : (g.n && g.sum !== null ? g.sum / g.n : null);
+
+                                    let groups = c.Names.map((name, i) => ({
+                                        name, rows: c.Rows[i],
+                                        sum: measure === 'rows' ? 0 : c.Sums[column][i],
+                                        n: measure === 'rows' ? 0 : c.ValueCounts[column][i]
+                                    })).sort((a, b) => (value(b) ?? -Infinity) - (value(a) ?? -Infinity));
+
+                                    let note = 'Based on all ' + fmt(rowCount) + ' rows.';
+                                    if (groups.length > MAX_BARS) {
+                                        const rest = groups.slice(MAX_BARS - 1);
+                                        groups = groups.slice(0, MAX_BARS - 1);
+                                        groups.push(rest.reduce((t, g) => ({
+                                            name: t.name, rows: t.rows + g.rows, sum: t.sum + g.sum, n: t.n + g.n
+                                        }), { name: 'Other (' + rest.length + ')', rows: 0, sum: 0, n: 0 }));
+                                        note += ' The ' + (MAX_BARS - 1) + ' highest are shown; the rest are combined as "Other".';
+                                    }
+
+                                    const what = measure === 'rows' ? 'Number of rows'
+                                        : (measure === 'total' ? 'Total ' : 'Average ') + column;
+                                    return {
+                                        type: 'bar', horizontal: true,
+                                        title: what + ' per ' + category,
+                                        labels: groups.map(g => g.name),
+                                        values: groups.map(value),
+                                        xTitle: what, yTitle: '', wholeNumbers: measure === 'rows', note
+                                    };
+                                }
+
+                                // Values in file order. Missing values leave a gap.
+                                function line(column) {
+                                    return {
+                                        type: 'line',
+                                        title: column + ' by row',
+                                        labels, values: series[column] || [],
+                                        xTitle: 'Row', yTitle: column,
+                                        note: rowCount > labels.length
+                                            ? 'Shows the first ' + labels.length + ' of ' + fmt(rowCount) + ' rows.'
+                                            : 'Gaps are missing values.'
+                                    };
+                                }
+
+                                function render() {
+                                    const type = typeEl.value;
+                                    const measure = measureEl.value;
+
+                                    // Show only the choices that apply to this chart.
+                                    document.querySelectorAll('[data-charts]').forEach(el => {
+                                        el.hidden = el.dataset.charts !== type;
+                                    });
+                                    byId('chartColumnGroup').hidden = type === 'bar' && measure === 'rows';
+
+                                    const spec = type === 'bar' ? bar(categoryEl.value, measure, columnEl.value)
+                                        : type === 'line' ? line(columnEl.value)
+                                        : histogram(columnEl.value);
+
+                                    if (chart) { chart.destroy(); chart = null; }
+                                    byId('chartBox').hidden = !spec;
+                                    byId('chartNote').textContent = spec ? spec.note : 'This column can\'t be charted.';
+                                    if (!spec) return;
+
+                                    byId('chartBox').style.height =
+                                        (spec.horizontal ? Math.max(220, 90 + spec.labels.length * 28) : 300) + 'px';
+                                    byId('mainChart').setAttribute('aria-label', spec.title);
+
+                                    const valueAxis = {
+                                        beginAtZero: spec.type === 'bar',
+                                        grid: { color: '#e9ecef' }, border: { display: false },
+                                        ticks: spec.wholeNumbers ? { precision: 0 } : {}
+                                    };
+                                    const nameAxis = { grid: { display: false } };
+                                    if (spec.horizontal) {
+                                        nameAxis.ticks = {
+                                            autoSkip: false,
+                                            callback: function (v) { return shorten(this.getLabelForValue(v)); }
+                                        };
+                                    }
+                                    const x = spec.horizontal ? valueAxis : nameAxis;
+                                    const y = spec.horizontal ? nameAxis : valueAxis;
+                                    x.title = { display: !!spec.xTitle, text: spec.xTitle };
+                                    y.title = { display: !!spec.yTitle, text: spec.yTitle };
+
+                                    chart = new Chart(byId('mainChart'), {
+                                        type: spec.type,
+                                        data: {
+                                            labels: spec.labels,
+                                            datasets: [{
+                                                label: spec.horizontal ? spec.xTitle : spec.yTitle,
+                                                data: spec.values,
+                                                backgroundColor: COLOR, borderColor: COLOR,
+                                                ...(spec.type === 'line'
+                                                    ? { borderWidth: 2, pointRadius: spec.labels.length > 40 ? 2 : 4 }
+                                                    : {
+                                                        borderWidth: 0, borderRadius: 4, maxBarThickness: spec.histogram ? undefined : 24,
+                                                        categoryPercentage: spec.histogram ? 1 : 0.8,
+                                                        barPercentage: spec.histogram ? 0.97 : 0.9
+                                                    })
+                                            }]
+                                        },
+                                        options: {
+                                            indexAxis: spec.horizontal ? 'y' : 'x',
+                                            responsive: true,
+                                            maintainAspectRatio: false,
+                                            interaction: { mode: 'index', intersect: false, axis: spec.horizontal ? 'y' : 'x' },
+                                            plugins: {
+                                                legend: { display: false },
+                                                title: { display: true, text: spec.title, color: '#212529', font: { size: 14 } },
+                                                tooltip: {
+                                                    callbacks: {
+                                                        title: items => (spec.type === 'line' ? 'Row ' : '') + spec.labels[items[0].dataIndex],
+                                                        label: item => item.dataset.label + ': ' + fmt(item.raw)
+                                                    }
                                                 }
-                                                });
-                                                }
+                                            },
+                                            scales: { x, y }
+                                        }
+                                    });
+                                }
 
-                                                // initial render
-                                                renderChart(initialColumn);
+                                [typeEl, measureEl, columnEl, categoryEl].forEach(el => el.addEventListener('change', render));
+                                render();
 
-                                                // expose current chart as an image for the report generator
-                                                window.__getChartImage = function () {
-                                                    try { return chart ? chart.toBase64Image() : null; }
-                                                    catch (e) { return null; }
-                                                };
-
-                                                // dropdown change
-                                                document.getElementById('chartColumnSelect').addEventListener('change', (e) => {
-                                                renderChart(e.target.value);
-                                                });
+                                // expose current chart as an image for the report generator
+                                window.__getChartImage = function () {
+                                    try { return chart ? chart.toBase64Image() : null; }
+                                    catch (e) { return null; }
+                                };
+                            })();
                         </script>
                     }
                     else
                     {
-                        <div class="text-muted">No numeric data available for charting yet.</div>
+                        <div class="text-muted">This file has no numbers or repeated categories to chart.</div>
                     }
                 </div>
             </div>
@@ -352,6 +609,13 @@
                             `<tr><td>${esc(k)}</td><td>${esc(report.missingPerColumn[k])}</td></tr>`
                         ).join('');
 
+                        // Reuse the statistics tables already on the page (values are encoded there).
+                        const statsHtml = ['numericStatsTable', 'textStatsTable']
+                            .map(id => document.getElementById(id))
+                            .filter(Boolean)
+                            .map(t => t.outerHTML)
+                            .join('');
+
                         const generatedAt = new Date().toLocaleString();
 
                         const html = `
@@ -367,6 +631,7 @@
           .muted { color: #666; font-size: 12px; }
           table { border-collapse: collapse; margin-top: 8px; font-size: 13px; }
           td, th { border: 1px solid #ddd; padding: 4px 10px; text-align: left; }
+          .text-end { text-align: right; }
           .stat { display: inline-block; margin-right: 24px; font-size: 13px; }
           .stat b { font-size: 18px; display: block; }
           img { max-width: 100%; border: 1px solid #eee; margin-top: 8px; }
@@ -388,6 +653,8 @@
             <b>Numeric:</b> ${report.numericColumns.map(esc).join(', ') || '—'}<br>
             <b>Text:</b> ${report.textColumns.map(esc).join(', ') || '—'}
           </div>
+
+          ${statsHtml ? `<h2>Statistics</h2>${statsHtml}` : ''}
 
           <h2>Missing values per column</h2>
           <table><tr><th>Column</th><th>Missing</th></tr>${missingRows}</table>

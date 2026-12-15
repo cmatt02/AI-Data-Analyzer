@@ -1,4 +1,6 @@
-﻿namespace AI_Data_Analyzer.Models
+﻿using AI_Data_Analyzer.Services;
+
+namespace AI_Data_Analyzer.Models
 {
     public class DatasetDetailsViewModel
     {
@@ -18,7 +20,15 @@
         public List<string> NumericColumns { get; set; } = new();
         public string SelectedChartColumn { get; set; } = "";
         public List<string> TextColumns { get; set; } = new();
-        // One entry per row; null means the value is missing.
+        // Statistics, calculated from every row.
+        public List<NumericColumnStats> NumericStats { get; set; } = new();
+        public List<TextColumnStats> TextStats { get; set; } = new();
+
+        // Chart data, keyed by column name.
+        public Dictionary<string, Histogram> Histograms { get; set; } = new();
+        public Dictionary<string, CategoryBreakdown> Categories { get; set; } = new();
+
+        // Line chart, first rows only. One entry per row; null means the value is missing.
         public Dictionary<string, List<double?>> NumericSeries { get; set; } = new();
         public List<string> SeriesLabels { get; set; } = new();
         // How unclear headers and number formats were interpreted, shown to the user.

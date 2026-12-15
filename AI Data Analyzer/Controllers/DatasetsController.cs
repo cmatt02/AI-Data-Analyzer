@@ -304,6 +304,9 @@ namespace AI_Data_Analyzer.Controllers
             var seriesLabels = Enumerable.Range(1, pointCount).Select(n => n.ToString()).ToList();
             var numericSeries = new Dictionary<string, List<double?>>();
 
+            // Every row's value for the columns worth calculating with (IDs are left out).
+            var numericValues = new Dictionary<string, List<double?>>();
+
             for (int col = 0; col < headers.Length; col++)
             {
                 bool assumed = false;
@@ -344,22 +347,54 @@ namespace AI_Data_Analyzer.Controllers
                         notes.Add($"\"{headers[col]}\": {example} is read as {reading}.");
                 }
 
-                var points = new List<double?>(pointCount);
-                for (int row = 0; row < pointCount; row++)
+                var values = new List<double?>(dataRows.Count);
+                for (int row = 0; row < dataRows.Count; row++)
                 {
                     var cells = dataRows[row];
-                    double? point = ExcelNumber(row, col);
-                    if (point == null && col < cells.Length
+                    double? value = ExcelNumber(row, col);
+                    if (value == null && col < cells.Length
                         && NumberFormatDetector.TryParse(cells[col], styles[col], out var parsed))
-                        point = parsed;
-                    points.Add(point);
+                        value = parsed;
+                    values.Add(value);
                 }
-                numericSeries[headers[col]] = points;
+
+                if (DatasetStatistics.LooksLikeId(headers[col], values))
+                {
+                    notes.Add($"\"{headers[col]}\" looks like a row number or ID, so it is left out of the statistics and charts.");
+                    continue;
+                }
+
+                numericValues[headers[col]] = values;
+                numericSeries[headers[col]] = values.Take(pointCount).ToList();
+            }
+
+            // Statistics and chart summaries
+            var numericStats = new List<NumericColumnStats>();
+            var histograms = new Dictionary<string, Histogram>();
+            foreach (var (name, values) in numericValues)
+            {
+                numericStats.Add(DatasetStatistics.Describe(name, values));
+                if (DatasetStatistics.BuildHistogram(values) is { } histogram)
+                    histograms[name] = histogram;
+            }
+
+            var textStats = new List<TextColumnStats>();
+            var categories = new Dictionary<string, CategoryBreakdown>();
+            for (int col = 0; col < headers.Length; col++)
+            {
+                if (!textColumns.Contains(headers[col])) continue;
+
+                var cells = dataRows
+                    .Select(r => col < r.Length && !string.IsNullOrWhiteSpace(r[col]) ? r[col] : "")
+                    .ToList();
+                textStats.Add(DatasetStatistics.Describe(headers[col], cells.Where(c => c != "")));
+                if (DatasetStatistics.GroupBy(cells, numericValues) is { } breakdown)
+                    categories[headers[col]] = breakdown;
             }
 
             // Default selection (avoid "time" if possible)
-            var selected = numericColumns.FirstOrDefault(c => !c.Equals("time", StringComparison.OrdinalIgnoreCase))
-                           ?? numericColumns.FirstOrDefault()
+            var selected = numericValues.Keys.FirstOrDefault(c => !c.Equals("time", StringComparison.OrdinalIgnoreCase))
+                           ?? numericValues.Keys.FirstOrDefault()
                            ?? "";
 
             var vm = new DatasetDetailsViewModel
@@ -375,6 +410,11 @@ namespace AI_Data_Analyzer.Controllers
                 TotalMissingValues = missingPerColumn.Values.Sum(),
                 NumericColumns = numericColumns,
                 TextColumns = textColumns,
+
+                NumericStats = numericStats,
+                TextStats = textStats,
+                Histograms = histograms,
+                Categories = categories,
 
                 SeriesLabels = seriesLabels,
                 NumericSeries = numericSeries,
