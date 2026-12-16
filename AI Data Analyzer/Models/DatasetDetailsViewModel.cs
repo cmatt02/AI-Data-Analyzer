@@ -15,6 +15,9 @@ namespace AI_Data_Analyzer.Models
         // Header + first rows, already split into cells — safe for quoted-comma fields.
         public List<string[]> PreviewRows { get; set; } = new();
 
+        // Columns where an empty cell is normal, such as debit next to a filled credit.
+        public List<string> OptionalColumns { get; set; } = new();
+
         public int TotalMissingValues { get; set; }
         public Dictionary<string, int> MissingValuesPerColumn { get; set; } = new();
         public List<string> NumericColumns { get; set; } = new();

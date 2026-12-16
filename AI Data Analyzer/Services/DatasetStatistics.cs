@@ -5,7 +5,7 @@ namespace AI_Data_Analyzer.Services
 {
     public record NumericColumnStats(
         string Column, int Count, double? Mean, double? Median, double? Min, double? Max,
-        double? StdDev, int? Outliers);
+        double? StdDev, int? Outliers, double? Sum);
 
     public record ValueCount(string Value, int Count);
 
@@ -31,6 +31,17 @@ namespace AI_Data_Analyzer.Services
         private static readonly Regex IdName = new(
             @"^(no|nr|nomor|id|index|#)\.?$|[_\s-]id$|^id[_\s-]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        private static readonly Regex CodeName = new(
+            @"^(coa|acc(oun)?t\.?\s*(no|code|number)?|code|kode|nik|npwp|nip|nim|zip)\.?$|^(kode|no\.?|nomor)[_\s-]*(akun|coa|rek|pos|telp|hp|barang|customer|pelanggan|supplier)|[_\s-](code|kode|coa)$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>
+        /// True for numbers used as labels, such as account codes. Adding them up means
+        /// nothing, but grouping by them does.
+        /// </summary>
+        public static bool LooksLikeCode(string column, IEnumerable<double?> values) =>
+            CodeName.IsMatch(column.Trim()) && values.All(v => v is null || v == Math.Floor(v.Value));
+
         /// <summary>
         /// True for row numbers and IDs, where an average or a total has no meaning:
         /// unique whole numbers that are named like an ID or simply count up from 0 or 1.
@@ -51,7 +62,7 @@ namespace AI_Data_Analyzer.Services
         {
             var sorted = Sorted(values);
             int n = sorted.Count;
-            if (n == 0) return new(column, 0, null, null, null, null, null, null);
+            if (n == 0) return new(column, 0, null, null, null, null, null, null, null);
 
             double mean = sorted.Average();
 
@@ -71,7 +82,7 @@ namespace AI_Data_Analyzer.Services
             }
 
             return new(column, n, Finite(mean), Finite(Quantile(sorted, 0.5)),
-                sorted[0], sorted[^1], stdDev, outliers);
+                sorted[0], sorted[^1], stdDev, outliers, Finite(sorted.Sum()));
         }
 
         public static TextColumnStats Describe(string column, IEnumerable<string> values)

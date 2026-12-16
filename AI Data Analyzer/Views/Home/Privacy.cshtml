@@ -1,6 +1,28 @@
-﻿@{
-    ViewData["Title"] = "Privacy Policy";
+﻿@inject IConfiguration Config
+@{
+    ViewData["Title"] = "Privacy";
 }
-<h1>@ViewData["Title"]</h1>
 
-<p>Use this page to detail your site's privacy policy.</p>
+<div class="page prose ms-0 mx-auto">
+    <h1>How your files are handled</h1>
+
+    <h2>Your file is not saved</h2>
+    <p>The app reads your file in memory, calculates the results and then discards it. It doesn't write the file to disk or to a database.</p>
+
+    <h2>What the AI receives</h2>
+    @if (Config.GetValue("Insights:DemoMode", false))
+    {
+        <p>Nothing at the moment. The app is in demo mode, so insights are filled in from your statistics without using an AI service.</p>
+    }
+    else
+    {
+        <p>Only when you choose Generate insights, the app sends Anthropic's AI service the file name, the column names, the statistics on the page (including the most common text values) and the first five rows. The full file is not sent.</p>
+        <p>If those rows contain personal or confidential details, remove them before you upload, or don't generate insights.</p>
+    }
+
+    <h2>PDF reports</h2>
+    <p>Reports are created in your browser. They are not sent to the server.</p>
+
+    <h2>Other services</h2>
+    <p>The chart and PDF tools load from a public library host (jsDelivr), which can see your IP address, but not your data.</p>
+</div>

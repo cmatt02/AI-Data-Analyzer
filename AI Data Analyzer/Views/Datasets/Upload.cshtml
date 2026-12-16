@@ -1,60 +1,53 @@
 ﻿@{
-    ViewData["Title"] = "Upload Dataset";
+    ViewData["Title"] = "Upload a file";
+    var maxMegabytes = AI_Data_Analyzer.Controllers.DatasetsController.MaxFileMegabytes;
 }
 
-<div class="container py-4" style="max-width: 900px;">
-    <div class="d-flex align-items-center justify-content-between mb-3">
-        <div>
-            <h2 class="mb-1">Upload Dataset</h2>
-            <div class="text-muted">Upload a dataset to generate profiling, charts, and AI insights.</div>
-        </div>
-        <a class="btn btn-outline-secondary" asp-controller="Projects" asp-action="Index">
-            Back to Projects
-        </a>
-    </div>
+<div class="page page-narrow">
+    <h1>Upload a file</h1>
+    <p class="mb-4">Use a CSV or Excel file with one record per row. Titles above the table are fine.</p>
 
-    <div class="card shadow-sm">
-        <div class="card-body">
-            <form asp-action="Upload" asp-controller="Datasets" method="post" enctype="multipart/form-data">
-                <div class="mb-3">
-                    <label class="form-label fw-semibold">CSV or Excel File</label>
-                    <input class="form-control" type="file" name="file" accept=".csv,.xlsx" required />
-                    <div class="form-text">
-                        Tip: Use small files first (a few hundred rows) while building.
-                    </div>
+    <form id="uploadForm" asp-action="Upload" asp-controller="Datasets" method="post" enctype="multipart/form-data">
+        <label class="dropzone" id="dropzone">
+            <input type="file" name="file" accept=".csv,.xlsx" required aria-describedby="fileHint fileError" />
+            <strong id="fileName">Drop your file here, or click to choose one</strong>
+            <span id="fileHint" class="text-muted">CSV or .xlsx, up to @maxMegabytes MB.</span>
+        </label>
+        <div id="fileError" class="text-danger mt-2" role="alert" hidden></div>
+        <div asp-validation-summary="All" class="text-danger mt-2"></div>
+
+        <section id="tableCheck" class="panel mt-4" aria-live="polite" hidden>
+            <div class="panel-head">
+                <h2>Check the column names</h2>
+                <p>The highlighted row should hold the column names. If it doesn't, choose the right row.</p>
+            </div>
+            <div class="panel-body pb-0">
+                <div id="sheetGroup" hidden>
+                    <label class="form-label small mb-1" for="sheetSelect">Sheet</label>
+                    <select id="sheetSelect" name="sheet" class="form-select form-select-sm" style="max-width: 320px;"></select>
                 </div>
+            </div>
+            <div class="table-responsive">
+                <table class="table header-picker"><tbody id="rowList"></tbody></table>
+            </div>
+            <p id="moreColumns" class="table-note pb-0 mb-0" hidden></p>
+            <div class="panel-body">
+                <label class="d-flex gap-2">
+                    <input type="checkbox" name="keepTotals" value="true" />
+                    <span>Keep total rows as records. Normally rows such as "Total" or "Jumlah" are left out.</span>
+                </label>
+            </div>
+        </section>
 
-                <div class="mb-3">
-                    <label class="form-label fw-semibold">Project (optional for now)</label>
-                    <select class="form-select" name="projectId" disabled>
-                        <option selected>Coming soon (Projects feature)</option>
-                    </select>
-                    <div class="form-text">
-                        You’ll later upload into a Project to organize datasets and reports.
-                    </div>
-                </div>
+        <button id="uploadBtn" type="submit" class="btn btn-primary btn-lg mt-3">Analyze file</button>
+    </form>
 
-                <div class="d-flex gap-2">
-                    <button type="submit" class="btn btn-primary">
-                        Upload
-                    </button>
-                    <button type="reset" class="btn btn-light">
-                        Clear
-                    </button>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <div class="mt-4">
-        <h5 class="mb-2">What happens after upload?</h5>
-        <ul class="text-muted mb-0">
-            <li>We calculate basic profiling (rows, columns, missing values)</li>
-            <li>We show a preview table and charts</li>
-            <li>AI generates insights (no raw full data by default)</li>
-        </ul>
-    </div>
+    <p class="text-muted mt-4 mb-0">
+        Your file is processed in memory and not saved.
+        <a asp-controller="Home" asp-action="Privacy">How your files are handled</a>
+    </p>
 </div>
+
 @if (TempData["UploadError"] != null)
 {
     <div class="modal fade" id="uploadErrorModal" tabindex="-1" aria-hidden="true">
@@ -81,5 +74,136 @@
                 new bootstrap.Modal(el).show();
             }
         });
+    </script>
+}
+@section Scripts {
+    <script>
+        // Shows the chosen file and catches problems before it is sent. The server checks again.
+        (function () {
+            const maxMegabytes = @maxMegabytes;
+            const form = document.getElementById('uploadForm');
+            const zone = document.getElementById('dropzone');
+            const input = zone.querySelector('input');
+            const nameEl = document.getElementById('fileName');
+            const hint = document.getElementById('fileHint');
+            const error = document.getElementById('fileError');
+            const button = document.getElementById('uploadBtn');
+            const prompt = nameEl.textContent;
+            const hintText = hint.textContent;
+
+            function sizeOf(file) {
+                return file.size >= 1024 * 1024
+                    ? (file.size / 1024 / 1024).toFixed(1) + ' MB'
+                    : Math.max(1, Math.round(file.size / 1024)) + ' KB';
+            }
+
+            function check() {
+                const file = input.files[0];
+                let problem = '';
+                if (file && !/\.(csv|xlsx)$/i.test(file.name)) problem = 'This is not a .csv or .xlsx file. Please choose another.';
+                else if (file && file.size > maxMegabytes * 1024 * 1024) problem = 'This file is ' + sizeOf(file) + '. The limit is ' + maxMegabytes + ' MB.';
+
+                nameEl.textContent = file ? file.name : prompt;
+                hint.textContent = file ? sizeOf(file) + '. Click to choose a different file.' : hintText;
+                zone.classList.toggle('has-file', !!file && !problem);
+                error.textContent = problem;
+                error.hidden = !problem;
+                return !problem;
+            }
+
+            // The invisible input covers the whole area, so the browser handles the drop itself.
+            ['dragenter', 'dragover'].forEach(type => zone.addEventListener(type, () => zone.classList.add('is-over')));
+            ['dragleave', 'drop'].forEach(type => zone.addEventListener(type, () => zone.classList.remove('is-over')));
+
+            const panel = document.getElementById('tableCheck');
+            const sheetSelect = document.getElementById('sheetSelect');
+            const rowList = document.getElementById('rowList');
+            const moreColumns = document.getElementById('moreColumns');
+            let latest = 0;
+
+            function showRows(data) {
+                rowList.replaceChildren(...data.rows.map(row => {
+                    const tr = document.createElement('tr');
+                    const pick = document.createElement('td');
+                    const label = document.createElement('label');
+                    const radio = document.createElement('input');
+                    radio.type = 'radio';
+                    radio.name = 'headerRow';
+                    radio.value = row.number;
+                    radio.checked = row.number === data.headerRow;
+                    label.append(radio, ' Row ' + row.number);
+                    pick.append(label);
+                    tr.append(pick, ...row.cells.map(text => {
+                        const td = document.createElement('td');
+                        td.textContent = text;
+                        td.title = text;
+                        return td;
+                    }));
+                    tr.addEventListener('click', () => { radio.checked = true; });
+                    return tr;
+                }));
+                moreColumns.textContent = data.moreColumns === 1 ? '1 more column is not shown here.' : data.moreColumns + ' more columns are not shown here.';
+                moreColumns.hidden = data.moreColumns === 0;
+            }
+
+            // Reads the top of the file so the person can confirm the table. If this fails,
+            // the file can still be analyzed and the server finds the table by itself.
+            async function inspect(sheet) {
+                const request = ++latest;
+                const body = new FormData();
+                body.append('file', input.files[0]);
+                if (sheet) body.append('sheet', sheet);
+                body.append('__RequestVerificationToken', form.elements['__RequestVerificationToken'].value);
+
+                let data = null;
+                try {
+                    const resp = await fetch('@Url.Action("Inspect", "Datasets")', { method: 'POST', body });
+                    data = await resp.json();
+                } catch { /* handled below */ }
+                if (request !== latest) return; // another file or sheet was chosen meanwhile
+
+                if (data && data.error) {
+                    error.textContent = data.error;
+                    error.hidden = false;
+                }
+                if (!data || !data.rows) {
+                    rowList.replaceChildren();
+                    moreColumns.hidden = true;
+                    if (!sheet) panel.hidden = true;
+                    return;
+                }
+
+                error.hidden = true;
+                if (!sheet) {
+                    sheetSelect.replaceChildren(...data.sheets.map(name => new Option(name, name, false, name === data.sheet)));
+                    document.getElementById('sheetGroup').hidden = data.sheets.length < 2;
+                }
+                showRows(data);
+                panel.hidden = false;
+            }
+
+            function choose() {
+                latest++;
+                panel.hidden = true;
+                rowList.replaceChildren();
+                sheetSelect.replaceChildren();
+                if (check() && input.files[0]) inspect();
+            }
+
+            input.addEventListener('change', choose);
+            sheetSelect.addEventListener('change', () => inspect(sheetSelect.value));
+            form.addEventListener('submit', e => {
+                if (!check()) { e.preventDefault(); return; }
+                button.disabled = true;
+                button.textContent = 'Analyzing…';
+            });
+
+            // Coming back with the Back button restores the page as it was left.
+            window.addEventListener('pageshow', () => {
+                button.disabled = false;
+                button.textContent = 'Analyze file';
+                choose();
+            });
+        })();
     </script>
 }

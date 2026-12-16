@@ -1,8 +1,11 @@
+using AI_Data_Analyzer.Services;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 builder.Services.AddControllersWithViews();
 builder.Services.AddHttpClient();
+builder.Services.AddRateLimiter(options => RequestLimits.Configure(options, builder.Configuration));
 
 var app = builder.Build();
 
@@ -16,6 +19,7 @@ if (!app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 app.UseRouting();
+app.UseRateLimiter();
 
 app.UseAuthorization();
 

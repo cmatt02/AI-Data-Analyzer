@@ -1,103 +1,25 @@
 ﻿using AI_Data_Analyzer.Models;
 using AI_Data_Analyzer.Services;
-using ClosedXML.Excel;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.VisualBasic.FileIO;
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace AI_Data_Analyzer.Controllers
 {
     public class DatasetsController : Controller
     {
+        public const int MaxFileMegabytes = 10;
+        private const long MaxFileBytes = MaxFileMegabytes * 1024L * 1024;
+
+        // The whole request is a little larger than the file. Anything beyond this is cut off.
+        private const int MaxRequestBytes = (MaxFileMegabytes + 2) * 1024 * 1024;
+
+        // Debit and credit: each row of a journal fills one of the two.
+        private static readonly Regex DebitName = new(@"^(debit|debet)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex CreditName = new(@"^(credit|kredit)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         [HttpGet]
         public IActionResult Upload() => View();
-
-        private static char DetectDelimiter(string headerLine)
-        {
-            char[] candidates = new[] { ',', ';', '\t', '|' };
-
-            return candidates
-                .Select(d => new { d, count = headerLine.Count(c => c == d) })
-                .OrderByDescending(x => x.count)
-                .First().d;
-        }
-
-        /// <summary>
-        /// Parses CSV content from a stream into rows of cells, correctly handling
-        /// quoted fields (e.g. "Smith, John") and fields containing embedded newlines.
-        /// </summary>
-        private static List<string[]> ParseCsv(Stream stream, char delimiter)
-        {
-            var rows = new List<string[]>();
-
-            using var parser = new TextFieldParser(stream)
-            {
-                TextFieldType = FieldType.Delimited,
-                HasFieldsEnclosedInQuotes = true,
-                TrimWhiteSpace = false
-            };
-            parser.SetDelimiters(delimiter.ToString());
-
-            while (!parser.EndOfData)
-            {
-                var fields = parser.ReadFields();
-                if (fields == null) continue;
-
-                for (int i = 0; i < fields.Length; i++)
-                    fields[i] = fields[i].Trim();
-
-                rows.Add(fields);
-            }
-
-            return rows;
-        }
-
-        /// <summary>
-        /// Reads the first worksheet of an .xlsx stream into rows of cells,
-        /// producing the same shape as ParseCsv so all downstream logic is shared.
-        /// Real Excel numbers are also returned in <paramref name="numbers"/>, so they are
-        /// never re-read from text (where 1.234 could be mistaken for 1234).
-        /// </summary>
-        private static List<string[]> ParseXlsx(Stream stream, List<double?[]> numbers)
-        {
-            var rows = new List<string[]>();
-
-            using var workbook = new XLWorkbook(stream);
-            var sheet = workbook.Worksheets.FirstOrDefault();
-            if (sheet == null) return rows;
-
-            // RangeUsed() gives the smallest block that actually contains data,
-            // ignoring trailing empty rows/columns.
-            var range = sheet.RangeUsed();
-            if (range == null) return rows;
-
-            int colCount = range.ColumnCount();
-
-            foreach (var row in range.Rows())
-            {
-                var cells = new string[colCount];
-                var rowNumbers = new double?[colCount];
-                for (int c = 1; c <= colCount; c++)
-                {
-                    var cell = row.Cell(c);
-                    var value = cell.Value;
-                    if (value.IsNumber)
-                    {
-                        double number = value.GetNumber();
-                        rowNumbers[c - 1] = number;
-                        cells[c - 1] = number.ToString(CultureInfo.InvariantCulture);
-                    }
-                    else
-                    {
-                        cells[c - 1] = cell.GetString().Trim();
-                    }
-                }
-                rows.Add(cells);
-                numbers.Add(rowNumbers);
-            }
-
-            return rows;
-        }
 
         /// <summary>
         /// Heuristically checks whether parsed rows look like a single, clean table.
@@ -180,76 +102,86 @@ namespace AI_Data_Analyzer.Controllers
             return result;
         }
 
-        [HttpPost]
-        public async Task<IActionResult> Upload(IFormFile file)
+        /// <summary>Reads the upload into memory once. It is never written to disk.</summary>
+        private static async Task<RawSheet> ReadUpload(IFormFile? file, string? sheet)
         {
             if (file == null || file.Length == 0)
-            {
-                ModelState.AddModelError("", "Please select a CSV or Excel file.");
-                return View();
-            }
+                throw new SheetException("Please select a CSV or Excel file.");
+            if (file.Length > MaxFileBytes)
+                throw new SheetException($"This file is too large. The limit is {MaxFileMegabytes} MB.");
 
-            var ext = Path.GetExtension(file.FileName);
-            bool isCsv = string.Equals(ext, ".csv", StringComparison.OrdinalIgnoreCase);
-            bool isXlsx = string.Equals(ext, ".xlsx", StringComparison.OrdinalIgnoreCase);
+            var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+            if (ext != ".csv" && ext != ".xlsx")
+                throw new SheetException("Please upload a .csv or .xlsx file.");
 
-            if (!isCsv && !isXlsx)
-            {
-                ModelState.AddModelError("", "Please upload a .csv or .xlsx file.");
-                return View();
-            }
-
-            // Read the upload into memory once; we never persist it to disk.
             using var ms = new MemoryStream();
             await file.CopyToAsync(ms);
-
-            // Parse into a common shape: rows of cells. Delimiter only applies to CSV.
-            char delimiter = ',';
-            List<string[]> allRows;
-            var excelNumbers = new List<double?[]>(); // stays empty for CSV
             try
             {
-                if (isCsv)
-                {
-                    // Peek the first line for delimiter detection, then rewind to parse.
-                    ms.Position = 0;
-                    string? firstLine;
-                    using (var peek = new StreamReader(ms, leaveOpen: true))
-                    {
-                        firstLine = await peek.ReadLineAsync();
-                    }
-
-                    if (string.IsNullOrEmpty(firstLine))
-                    {
-                        ModelState.AddModelError("", "CSV is empty.");
-                        return View();
-                    }
-                    delimiter = DetectDelimiter(firstLine);
-
-                    ms.Position = 0;
-                    allRows = ParseCsv(ms, delimiter);
-                }
-                else
-                {
-                    ms.Position = 0;
-                    allRows = ParseXlsx(ms, excelNumbers);
-                }
+                return SheetReader.Read(ms, ext == ".xlsx", sheet);
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is not SheetException)
             {
-                ModelState.AddModelError("", "Could not parse the file. Please check its format.");
+                throw new SheetException("Could not parse the file. Please check its format.");
+            }
+        }
+
+        /// <summary>
+        /// Shows the top of a sheet and where the column names seem to be, so the person
+        /// can correct it before analyzing.
+        /// </summary>
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [RequestSizeLimit(MaxRequestBytes)]
+        [RequestFormLimits(MemoryBufferThreshold = MaxRequestBytes, MultipartBodyLengthLimit = MaxRequestBytes)]
+        public async Task<IActionResult> Inspect(IFormFile? file, string? sheet)
+        {
+            const int maxColumns = 15;
+            try
+            {
+                var raw = await ReadUpload(file, sheet);
+                int width = raw.Rows.Max(r => r.Cells.Length);
+                return Json(new
+                {
+                    sheets = raw.SheetNames,
+                    sheet = raw.SheetName,
+                    headerRow = raw.Rows[raw.HeaderIndex].Number,
+                    moreColumns = Math.Max(0, width - maxColumns),
+                    rows = raw.Rows.Take(Math.Max(10, raw.HeaderIndex + 4)).Select(r => new
+                    {
+                        number = r.Number,
+                        cells = Enumerable.Range(0, Math.Min(width, maxColumns)).Select(c => r.Cell(c))
+                    })
+                });
+            }
+            catch (SheetException ex)
+            {
+                // Sheet names are still useful when only the chosen sheet is empty.
+                return BadRequest(new { error = ex.Message });
+            }
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [RequestSizeLimit(MaxRequestBytes)]
+        // By default, ASP.NET writes uploads over 64 KB to a temporary file. Raising the
+        // threshold keeps the whole upload in memory, as the app promises.
+        [RequestFormLimits(MemoryBufferThreshold = MaxRequestBytes, MultipartBodyLengthLimit = MaxRequestBytes)]
+        public async Task<IActionResult> Upload(IFormFile? file, string? sheet, int? headerRow, bool keepTotals = false)
+        {
+            CleanTable table;
+            try
+            {
+                table = SheetReader.Clean(await ReadUpload(file, sheet), headerRow, skipTotals: !keepTotals);
+            }
+            catch (SheetException ex)
+            {
+                ModelState.AddModelError("", ex.Message);
                 return View();
             }
 
-            if (allRows.Count == 0)
-            {
-                ModelState.AddModelError("", "The file has no data.");
-                return View();
-            }
-
-            // Header + data rows
-            var headers = allRows[0];
-            var dataRows = allRows.Skip(1).ToList();
+            var headers = table.Headers;
+            var dataRows = table.Rows.Select(r => r.Cells).ToList();
 
             // Reject layouts we can't profile meaningfully (multi-table, grouped headers, templates).
             var layoutProblem = DetectUnsupportedLayout(headers, dataRows);
@@ -262,8 +194,8 @@ namespace AI_Data_Analyzer.Controllers
             }
 
             var notes = new List<string>();
+            notes.AddRange(table.Notes);
             headers = MakeUniqueHeaders(headers, notes);
-            allRows[0] = headers;
 
             // Profiling
             var missingPerColumn = headers.ToDictionary(h => h, h => 0);
@@ -271,8 +203,20 @@ namespace AI_Data_Analyzer.Controllers
             var textColumns = new List<string>();
 
             // Real Excel numbers are used as they are; only text needs its format worked out.
-            double? ExcelNumber(int row, int col) =>
-                row + 1 < excelNumbers.Count ? excelNumbers[row + 1][col] : null;
+            double? ExcelNumber(int row, int col) => table.Rows[row].ExcelNumber(col);
+
+            // In a journal, an empty debit next to a filled credit is normal, not missing.
+            var debit = Enumerable.Range(0, headers.Length).Where(c => DebitName.IsMatch(headers[c])).ToList();
+            var credit = Enumerable.Range(0, headers.Length).Where(c => CreditName.IsMatch(headers[c])).ToList();
+            bool isJournal = debit.Count == 1 && credit.Count == 1;
+            bool IsOtherSideFilled(string[] cells, int col)
+            {
+                if (!isJournal || (col != debit[0] && col != credit[0])) return false;
+                int other = col == debit[0] ? credit[0] : debit[0];
+                return other < cells.Length && cells[other] != "";
+            }
+            if (isJournal)
+                notes.Add($"Each row fills either \"{headers[debit[0]]}\" or \"{headers[credit[0]]}\", so the empty one isn't counted as missing.");
 
             var textValues = new List<string>[headers.Length];
             var styles = new DecimalStyle[headers.Length];
@@ -285,7 +229,9 @@ namespace AI_Data_Analyzer.Controllers
                 {
                     var cells = dataRows[row];
                     if (col >= cells.Length || string.IsNullOrWhiteSpace(cells[col]))
-                        missingPerColumn[headers[col]]++;
+                    {
+                        if (!IsOtherSideFilled(cells, col)) missingPerColumn[headers[col]]++;
+                    }
                     else if (ExcelNumber(row, col) == null)
                         textValues[col].Add(cells[col]);
                 }
@@ -323,7 +269,8 @@ namespace AI_Data_Analyzer.Controllers
                     }
                 }
 
-                bool isNumeric = missingPerColumn[headers[col]] < dataRows.Count
+                bool hasValues = dataRows.Any(r => col < r.Length && r[col] != "");
+                bool isNumeric = hasValues
                     && textValues[col].All(v => NumberFormatDetector.TryParse(v, styles[col], out _));
 
                 if (!isNumeric)
@@ -331,6 +278,13 @@ namespace AI_Data_Analyzer.Controllers
                     textColumns.Add(headers[col]);
                     if (styles[col] == DecimalStyle.Mixed)
                         notes.Add($"\"{headers[col]}\" mixes decimal commas and decimal dots, so it is treated as text.");
+                    continue;
+                }
+
+                if (DatasetStatistics.LooksLikeCode(headers[col], Enumerable.Range(0, dataRows.Count).Select(row => ExcelNumber(row, col))))
+                {
+                    textColumns.Add(headers[col]);
+                    notes.Add($"\"{headers[col]}\" holds codes, so it is used for grouping and not added up.");
                     continue;
                 }
 
@@ -399,12 +353,13 @@ namespace AI_Data_Analyzer.Controllers
 
             var vm = new DatasetDetailsViewModel
             {
-                OriginalFileName = file.FileName,
+                OriginalFileName = file!.FileName,
                 StoredFileName = "",
                 RowCount = dataRows.Count,
                 ColumnCount = headers.Length,
                 Headers = headers.ToList(),
-                PreviewRows = allRows.Take(Math.Min(allRows.Count, 6)).ToList(),
+                PreviewRows = dataRows.Take(5).Prepend(headers).ToList(),
+                OptionalColumns = isJournal ? [headers[debit[0]], headers[credit[0]]] : [],
 
                 MissingValuesPerColumn = missingPerColumn,
                 TotalMissingValues = missingPerColumn.Values.Sum(),

@@ -1,39 +1,57 @@
 ﻿@{
-    ViewData["Title"] = "AI Data Analyzer";
+    ViewData["Title"] = "Home";
 }
 
-<div class="container py-5" style="max-width: 1100px;">
-    <div class="row align-items-center">
-        <div class="col-lg-6">
-            <h1 class="fw-bold mb-3">
-                AI Data Analyzer
-            </h1>
-            <p class="lead text-muted">
-                Upload datasets, explore trends, and generate AI-powered insights — all in one dashboard.
+<section class="hero">
+    <div class="hero-inner">
+        <div>
+            <h1>See what your spreadsheet is telling you</h1>
+            <p>
+                Upload a CSV or Excel file and get statistics, charts and a written summary.
+                It understands Indonesian number formats, so 1.500 can be one thousand five hundred.
             </p>
-
-            <div class="d-flex gap-2 mt-4">
-                <a class="btn btn-primary btn-lg"
-                       asp-controller="Datasets"
-                       asp-action="Upload">
-                    Upload a Dataset
-                </a>
-                <a class="btn btn-outline-secondary btn-lg"
-                       href="https://github.com/cmatt02/AI-Data-Analyzer"
-                       target="_blank">
-                    View on GitHub
-                </a>
-            </div>
-
-            <div class="mt-4 text-muted small">
-                Built with ASP.NET MVC (.NET 10), SQL Server, and AI-powered analysis.
-            </div>
+            <a class="btn btn-lg btn-highlight" asp-controller="Datasets" asp-action="Upload">Upload a file</a>
         </div>
 
-        <div class="col-lg-6 d-none d-lg-block">
-            <div class="border rounded p-4 text-center text-muted">
-                Screenshot / diagram placeholder
-            </div>
-        </div>
+        <figure class="sheet">
+            <table>
+                <thead>
+                    <tr><th scope="col">Kota</th><th scope="col">Berat_kg</th><th scope="col">Harga</th></tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>Tangerang</td>
+                        <td><span class="raw">12,5</span><span class="read" style="--n: 0">12.5</span></td>
+                        <td><span class="raw">1.500</span><span class="read" style="--n: 1">1500</span></td>
+                    </tr>
+                    <tr>
+                        <td>Jakarta</td>
+                        <td><span class="raw">8,75</span><span class="read" style="--n: 2">8.75</span></td>
+                        <td><span class="raw">2.750</span><span class="read" style="--n: 3">2750</span></td>
+                    </tr>
+                    <tr>
+                        <td>Surabaya</td>
+                        <td><span class="raw">10,25</span><span class="read" style="--n: 4">10.25</span></td>
+                        <td><span class="raw">4.250</span><span class="read" style="--n: 5">4250</span></td>
+                    </tr>
+                </tbody>
+                <tfoot>
+                    <tr><th scope="row">Mean</th><td>10.5</td><td>2,833.33</td></tr>
+                </tfoot>
+            </table>
+            <figcaption>The text in the file, and the number it was read as.</figcaption>
+        </figure>
     </div>
-</div>
+</section>
+
+<section class="page features">
+    <h2>What you get from one upload</h2>
+    <dl>
+        <div><dt>Statistics</dt><dd>Mean, median, range, spread and outliers for every numeric column, and the most common values for text.</dd></div>
+        <div><dt>Charts</dt><dd>Histograms, line charts, and totals or averages per category.</dd></div>
+        <div><dt>Written insights</dt><dd>A short summary of what stands out, what is missing and what to check next.</dd></div>
+        <div><dt>PDF report</dt><dd>Everything on the page in one file you can send to someone.</dd></div>
+        <div><dt>Your file stays yours</dt><dd>It is processed in memory and never saved on the server.</dd></div>
+    </dl>
+    <p class="mb-0"><a href="https://github.com/cmatt02/AI-Data-Analyzer" target="_blank" rel="noopener">View the code on GitHub</a></p>
+</section>

@@ -1,205 +1,46 @@
 ﻿@using AI_Data_Analyzer.Services
 @model DatasetDetailsViewModel
+@inject IConfiguration Config
+@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
 
 @{
-    ViewData["Title"] = "Dataset Details";
+    ViewData["Title"] = Model.OriginalFileName;
+    var demoMode = Config.GetValue("Insights:DemoMode", false);
 }
 
-<div class="container py-4" style="max-width: 1100px;">
-    <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
+<div class="page">
+    <div class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
         <div>
-            <h2 class="mb-1">Dataset</h2>
-            <div class="text-muted">@Model.OriginalFileName</div>
+            <h1 class="file-title mb-0">@Model.OriginalFileName</h1>
+            <dl class="facts">
+                <div><dt>@(Model.RowCount == 1 ? "row" : "rows")</dt><dd>@Model.RowCount.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)</dd></div>
+                <div><dt>@(Model.ColumnCount == 1 ? "column" : "columns")</dt><dd>@Model.ColumnCount</dd></div>
+                <div><dt>missing @(Model.TotalMissingValues == 1 ? "value" : "values")</dt><dd>@Model.TotalMissingValues.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)</dd></div>
+            </dl>
         </div>
         <div class="d-flex gap-2">
-            <a class="btn btn-outline-secondary" asp-controller="Datasets" asp-action="Upload">
-                Upload Another
-            </a>
-            <button id="generateReportBtn" class="btn btn-outline-primary" type="button">
-                Generate Report
-            </button>
-        </div>
-    </div>
-
-    <div class="row g-3 mb-3">
-        <div class="col-md-4">
-            <div class="card shadow-sm">
-                <div class="card-body">
-                    <div class="text-muted">Rows</div>
-                    <div class="fs-3 fw-semibold">@Model.RowCount</div>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-4">
-            <div class="card shadow-sm">
-                <div class="card-body">
-                    <div class="text-muted">Columns</div>
-                    <div class="fs-3 fw-semibold">@Model.ColumnCount</div>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-4">
-            <div class="card shadow-sm">
-                <div class="card-body">
-                    <div class="text-muted">File</div>
-                    <div class="fw-semibold text-truncate">@Model.OriginalFileName</div>
-                    <div class="small text-muted">Processed in memory — not saved on the server.</div>
-                </div>
+            <a class="btn btn-outline-primary" asp-controller="Datasets" asp-action="Upload">Upload another</a>
+            <div class="dropdown">
+                <button id="generateReportBtn" class="btn btn-primary dropdown-toggle" type="button"
+                        data-bs-toggle="dropdown" aria-expanded="false">
+                    Generate report
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="generateReportBtn">
+                    <li><button id="downloadPdfBtn" class="dropdown-item" type="button">Download PDF</button></li>
+                    <li><button id="printReportBtn" class="dropdown-item" type="button">Print</button></li>
+                </ul>
             </div>
         </div>
     </div>
+    <div id="reportStatus" class="alert alert-warning py-2" role="status" hidden></div>
 
-    @if (Model.NumericStats.Any() || Model.TextStats.Any())
-    {
-        <div class="card shadow-sm mb-3">
-            <div class="card-header bg-white">
-                <div class="fw-semibold">Statistics</div>
-                <div class="small text-muted">Calculated from all @Model.RowCount rows. Numbers are written like 1,234.5.</div>
-            </div>
-            <div class="card-body p-0">
-                @if (Model.NumericStats.Any())
-                {
-                    <div class="table-responsive" style="max-height: 360px;">
-                        <table id="numericStatsTable" class="table table-sm table-hover mb-0 text-nowrap">
-                            <thead class="table-light sticky-top">
-                                <tr>
-                                    <th class="ps-3">Numeric column</th>
-                                    <th class="text-end">Values</th>
-                                    <th class="text-end">Mean</th>
-                                    <th class="text-end">Median</th>
-                                    <th class="text-end">Min</th>
-                                    <th class="text-end">Max</th>
-                                    <th class="text-end">Std dev</th>
-                                    <th class="text-end pe-3">Outliers</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var stat in Model.NumericStats)
-                                {
-                                    <tr>
-                                        <td class="ps-3">@stat.Column</td>
-                                        <td class="text-end">@stat.Count</td>
-                                        <td class="text-end">@DatasetStatistics.Format(stat.Mean)</td>
-                                        <td class="text-end">@DatasetStatistics.Format(stat.Median)</td>
-                                        <td class="text-end">@DatasetStatistics.Format(stat.Min)</td>
-                                        <td class="text-end">@DatasetStatistics.Format(stat.Max)</td>
-                                        <td class="text-end">@DatasetStatistics.Format(stat.StdDev)</td>
-                                        <td class="text-end pe-3">@(stat.Outliers?.ToString() ?? "—")</td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
-                    <div class="small text-muted px-3 py-2">
-                        Outliers are values far outside the middle half of the column (more than 1.5 × the interquartile range).
-                    </div>
-                }
-                @if (Model.TextStats.Any())
-                {
-                    <div class="table-responsive" style="max-height: 360px;">
-                        <table id="textStatsTable" class="table table-sm table-hover mb-0">
-                            <thead class="table-light sticky-top">
-                                <tr>
-                                    <th class="ps-3">Text column</th>
-                                    <th class="text-end">Values</th>
-                                    <th class="text-end">Unique</th>
-                                    <th class="ps-4 pe-3">Most common</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var stat in Model.TextStats)
-                                {
-                                    <tr>
-                                        <td class="ps-3">@stat.Column</td>
-                                        <td class="text-end">@stat.Count</td>
-                                        <td class="text-end">@stat.Unique</td>
-                                        <td class="ps-4 pe-3">
-                                            @if (stat.Count == 0)
-                                            {
-                                                <span class="text-muted">No values</span>
-                                            }
-                                            else if (stat.Unique == stat.Count)
-                                            {
-                                                <span class="text-muted">Every value is different</span>
-                                            }
-                                            else
-                                            {
-                                                @string.Join(", ", stat.MostCommon.Select(v =>
-                                                    $"{(v.Value.Length > 40 ? v.Value[..40] + "…" : v.Value)} ({v.Count})"))
-                                            }
-                                        </td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
-                }
-            </div>
-        </div>
-    }
-
-    <div class="row g-3">
-        <!-- Left: Data preview + charts -->
+    <div class="row g-4">
         <div class="col-lg-8">
-            <div class="card shadow-sm mb-3">
-                <div class="card-header bg-white">
-                    <div class="d-flex align-items-center justify-content-between">
-                        <div class="fw-semibold">Preview</div>
-                        <span class="badge text-bg-light">First rows</span>
-                    </div>
+            <section class="panel h-100">
+                <div class="panel-head">
+                    <h2>Charts</h2>
                 </div>
-                <div class="card-body p-0">
-                    <div class="table-responsive">
-                        <table class="table table-sm table-striped table-hover mb-0 preview-table">
-                            @{
-                                var previewRows = Model?.PreviewRows ?? new List<string[]>();
-                                var headerCells = previewRows.Count > 0 ? previewRows[0] : new string[0];
-                                var bodyRows = previewRows.Skip(1).ToList();
-                                var numericSet = new HashSet<string>(Model?.NumericColumns ?? new List<string>());
-                            }
-                            @if (previewRows.Count == 0)
-                            {
-                                <tbody>
-                                    <tr><td class="text-muted p-4">No preview data yet.</td></tr>
-                                </tbody>
-                            }
-                            else
-                            {
-                                <thead class="table-light">
-                                    <tr>
-                                        @foreach (var h in headerCells)
-                                        {
-                                            var alignClass = numericSet.Contains(h) ? "text-end" : "";
-                                            <th class="@alignClass" style="white-space: nowrap;">@h</th>
-                                        }
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach (var row in bodyRows)
-                                    {
-                                        <tr>
-                                            @for (int i = 0; i < headerCells.Length; i++)
-                                            {
-                                                var val = i < row.Length ? row[i] : "";
-                                                var isNumeric = i < headerCells.Length && numericSet.Contains(headerCells[i]);
-                                                var cls = isNumeric ? "text-end font-monospace" : "";
-                                                <td class="@cls" style="white-space: nowrap;">@val</td>
-                                            }
-                                        </tr>
-                                    }
-                                </tbody>
-                            }
-                        </table>
-                    </div>
-                </div>
-            </div>
-
-            <div class="card shadow-sm">
-                <div class="card-header bg-white">
-                    <div class="fw-semibold">Charts</div>
-                    <div class="small text-muted">Choose a chart type and a column</div>
-                </div>
-                <div class="card-body">
+                <div class="panel-body">
 
                     @if (Model.NumericSeries.Any() || Model.Categories.Any())
                     {
@@ -268,7 +109,9 @@
                                 const categories = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Categories));
                                 const rowCount = @Model.RowCount;
 
-                                const COLOR = '#2a78d6';
+                                const COLOR = '#0b7a58';
+                                Chart.defaults.font.family = 'Archivo, "Segoe UI", Arial, sans-serif';
+                                Chart.defaults.color = '#50655d';
                                 const MAX_BARS = 15;
 
                                 const byId = id => document.getElementById(id);
@@ -370,7 +213,7 @@
 
                                     const valueAxis = {
                                         beginAtZero: spec.type === 'bar',
-                                        grid: { color: '#e9ecef' }, border: { display: false },
+                                        grid: { color: '#dfeae4' }, border: { display: false },
                                         ticks: spec.wholeNumbers ? { precision: 0 } : {}
                                     };
                                     const nameAxis = { grid: { display: false } };
@@ -404,12 +247,15 @@
                                         },
                                         options: {
                                             indexAxis: spec.horizontal ? 'y' : 'x',
+                                            animation: false, // reports copy the chart, so it must always be fully drawn
                                             responsive: true,
+                                            // Extra detail so the chart stays sharp in reports.
+                                            devicePixelRatio: Math.max(2, window.devicePixelRatio || 1),
                                             maintainAspectRatio: false,
                                             interaction: { mode: 'index', intersect: false, axis: spec.horizontal ? 'y' : 'x' },
                                             plugins: {
                                                 legend: { display: false },
-                                                title: { display: true, text: spec.title, color: '#212529', font: { size: 14 } },
+                                                title: { display: true, text: spec.title, color: '#18302a', font: { size: 14, weight: 600 } },
                                                 tooltip: {
                                                     callbacks: {
                                                         title: items => (spec.type === 'line' ? 'Row ' : '') + spec.labels[items[0].dataIndex],
@@ -425,6 +271,9 @@
                                 [typeEl, measureEl, columnEl, categoryEl].forEach(el => el.addEventListener('change', render));
                                 render();
 
+                                // Canvas text doesn't update by itself when the page font arrives.
+                                document.fonts.load('600 14px Archivo').then(render, () => { });
+
                                 // expose current chart as an image for the report generator
                                 window.__getChartImage = function () {
                                     try { return chart ? chart.toBase64Image() : null; }
@@ -438,81 +287,222 @@
                         <div class="text-muted">This file has no numbers or repeated categories to chart.</div>
                     }
                 </div>
-            </div>
+            </section>
         </div>
 
-        <!-- Right: AI Insights panel -->
-        <div class="col-lg-4">
-            <div class="card shadow-sm mb-3">
-                <div class="card-body">
-                    <div class="fw-semibold mb-2">Dataset Profile</div>
+        <div class="col-lg-4 d-flex flex-column gap-4">
+            <section class="panel">
+                <div class="panel-head">
+                    <h2>
+                        Insights
+                        @if (demoMode)
+                        {
+                            <span class="read small ms-1">Demo mode</span>
+                        }
+                    </h2>
+                    <p>
+                        @if (demoMode)
+                        {
+                            <text>A sample filled in from your statistics. Nothing is sent to an AI service.</text>
+                        }
+                        else
+                        {
+                            <text>AI writes a short summary from the statistics on this page and the first five rows.</text>
+                        }
+                    </p>
+                </div>
+                <div class="panel-body">
+                    <button id="generateInsightsBtn" class="btn btn-primary w-100" type="button">Generate insights</button>
+                    <div id="insightsStatus" class="small mt-2" role="status"></div>
+                </div>
+            </section>
 
-                    <div class="mb-2">
-                        <strong>Total Missing Values:</strong> @Model.TotalMissingValues
+            @if (Model.ReadingNotes.Any())
+            {
+                <section class="panel">
+                    <div class="panel-head">
+                        <h2>How this file was read</h2>
                     </div>
-
-                    <div class="mb-2">
-                        <strong>Numeric Columns:</strong>
-                        @string.Join(", ", Model.NumericColumns)
+                    <div class="panel-body table-scroll">
+                        <ul class="small ps-3 mb-0">
+                            @foreach (var note in Model.ReadingNotes)
+                            {
+                                <li class="mb-1">@note</li>
+                            }
+                        </ul>
                     </div>
+                </section>
+            }
+        </div>
+    </div>
 
-                    <div>
-                        <strong>Text Columns:</strong>
-                        @string.Join(", ", Model.TextColumns)
-                    </div>
+    <section id="insightsSection" class="panel mt-4" hidden>
+        <div class="panel-head">
+            <h2>Insights</h2>
+        </div>
+        <div class="panel-body">
+            <div id="insightsOutput" class="insights"></div>
+        </div>
+    </section>
 
-                    @if (Model.ReadingNotes.Any())
-                    {
-                        <hr />
-                        <div class="small">
-                            <strong>How this file was read</strong>
-                            <ul class="text-muted ps-3 mb-0">
-                                @foreach (var note in Model.ReadingNotes)
+    @if (Model.NumericStats.Any() || Model.TextStats.Any())
+    {
+        <section class="panel mt-4">
+            <div class="panel-head">
+                <h2>Statistics</h2>
+                <p>Calculated from all @Model.RowCount rows. Numbers are written like 1,234.5.</p>
+            </div>
+            <div class="pt-2">
+                @if (Model.NumericStats.Any())
+                {
+                    <div class="table-scroll">
+                        <table id="numericStatsTable" class="table data-table text-nowrap">
+                            <thead class="sticky-top">
+                                <tr>
+                                    <th>Numeric column</th>
+                                    <th class="text-end">Values</th>
+                                    <th class="text-end">Sum</th>
+                                    <th class="text-end">Mean</th>
+                                    <th class="text-end">Median</th>
+                                    <th class="text-end">Min</th>
+                                    <th class="text-end">Max</th>
+                                    <th class="text-end">Std dev</th>
+                                    <th class="text-end">Outliers</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var stat in Model.NumericStats)
                                 {
-                                    <li>@note</li>
+                                    <tr>
+                                        <td>@stat.Column</td>
+                                        <td class="text-end">@stat.Count</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.Sum)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.Mean)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.Median)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.Min)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.Max)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.StdDev)</td>
+                                        <td class="text-end">@(stat.Outliers?.ToString() ?? "—")</td>
+                                    </tr>
                                 }
-                            </ul>
-                        </div>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="table-note">
+                        Outliers are values far outside the middle half of the column (more than 1.5 × the interquartile range).
+                    </div>
+                }
+                @if (Model.TextStats.Any())
+                {
+                    <div class="table-scroll">
+                        <table id="textStatsTable" class="table data-table">
+                            <thead class="sticky-top">
+                                <tr>
+                                    <th>Text column</th>
+                                    <th class="text-end">Values</th>
+                                    <th class="text-end">Unique</th>
+                                    <th class="ps-4">Most common</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var stat in Model.TextStats)
+                                {
+                                    <tr>
+                                        <td>@stat.Column</td>
+                                        <td class="text-end">@stat.Count</td>
+                                        <td class="text-end">@stat.Unique</td>
+                                        <td class="ps-4">
+                                            @if (stat.Count == 0)
+                                            {
+                                                <span class="text-muted">No values</span>
+                                            }
+                                            else if (stat.Unique == stat.Count)
+                                            {
+                                                <span class="text-muted">Every value is different</span>
+                                            }
+                                            else
+                                            {
+                                                @string.Join(", ", stat.MostCommon.Select(v =>
+                                                    $"{(v.Value.Length > 40 ? v.Value[..40] + "…" : v.Value)} ({v.Count})"))
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </section>
+    }
+
+    <section class="panel mt-4">
+        <div class="panel-head">
+            <h2>Preview</h2>
+            <p>The first rows, as written in your file.</p>
+        </div>
+        <div class="pt-2">
+            <div class="table-responsive">
+                <table class="table data-table">
+                    @{
+                        var previewRows = Model?.PreviewRows ?? new List<string[]>();
+                        var headerCells = previewRows.Count > 0 ? previewRows[0] : new string[0];
+                        var bodyRows = previewRows.Skip(1).ToList();
+                        var numericSet = new HashSet<string>(Model?.NumericColumns ?? new List<string>());
                     }
-                </div>
+                    @if (previewRows.Count == 0)
+                    {
+                        <tbody>
+                            <tr><td class="text-muted p-4">No preview data yet.</td></tr>
+                        </tbody>
+                    }
+                    else
+                    {
+                        <thead>
+                            <tr>
+                                @foreach (var h in headerCells)
+                                {
+                                    var alignClass = numericSet.Contains(h) ? "text-end" : "";
+                                    <th class="@alignClass" style="white-space: nowrap;">@h</th>
+                                }
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var row in bodyRows)
+                            {
+                                <tr>
+                                    @for (int i = 0; i < headerCells.Length; i++)
+                                    {
+                                        var val = i < row.Length ? row[i] : "";
+                                        var isNumeric = i < headerCells.Length && numericSet.Contains(headerCells[i]);
+                                        var cls = isNumeric ? "text-end" : "";
+                                        <td class="@cls" style="white-space: nowrap;">
+                                            @if (string.IsNullOrWhiteSpace(val) && Model!.OptionalColumns.Contains(headerCells[i]))
+                                            {
+                                            }
+                                            else if (string.IsNullOrWhiteSpace(val))
+                                            {
+                                                <span class="missing">missing</span>
+                                            }
+                                            else
+                                            {
+                                                @val
+                                            }
+                                        </td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    }
+                </table>
             </div>
-
-            <div class="card shadow-sm">
-                <div class="card-header bg-white">
-                    <div class="fw-semibold">AI Insights</div>
-                    <div class="small text-muted">Summaries, anomalies, next steps</div>
-                </div>
-                <div class="card-body">
-                    <button id="generateInsightsBtn" class="btn btn-primary w-100 mb-2" type="button">
-                        Generate Insights
-                    </button>
-                    <div class="small text-muted">
-                        By default, we’ll send only dataset summaries and small samples to the AI (not the full raw file).
-                    </div>
-
-                    <hr />
-
-                    <div id="insightsStatus" class="text-muted">
-                        No insights yet. Click “Generate Insights”.
-                    </div>
-                </div>
-            </div>
         </div>
-    </div>
-
-    <!-- Full-width AI Insights output -->
-    <div id="insightsSection" class="card shadow-sm mt-4" hidden>
-        <div class="card-header bg-white">
-            <div class="fw-semibold">AI Insights</div>
-        </div>
-        <div class="card-body">
-            <div id="insightsOutput"></div>
-        </div>
-    </div>
+    </section>
 </div>
 @section Scripts {
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+    <script src="~/js/report-pdf.js" asp-append-version="true"></script>
     <script>
                 (function () {
                     const btn = document.getElementById('generateInsightsBtn');
@@ -530,33 +520,38 @@
                         numericColumns: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.NumericColumns)),
                         textColumns: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.TextColumns)),
                         missingValuesPerColumn: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.MissingValuesPerColumn)),
+                        numericStats: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.NumericStats)),
+                        textStats: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.TextStats)),
                         sampleRows: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.PreviewRows))
                         };
 
                     btn.addEventListener('click', async function () {
                     btn.disabled = true;
                     statusEl.textContent = 'Generating insights…';
-                    outEl.innerHTML = '';
 
-                    // Hide the section until we have new content.
+                    // Earlier insights stay visible until new ones arrive.
                     const section = document.getElementById('insightsSection');
-                    if (section) section.hidden = true;
 
                     try {
                         const resp = await fetch('@Url.Action("Generate", "Insights")', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'RequestVerificationToken': '@Antiforgery.GetAndStoreTokens(Context).RequestToken'
+                        },
                         body: JSON.stringify(payload)
                     });
 
-                    const data = await resp.json();
+                    const data = await resp.json().catch(() => null);
 
                     if (!resp.ok) {
-                        statusEl.textContent = (data && data.error) ? data.error : 'Could not generate insights.';
+                        statusEl.textContent = (data && data.error) ? data.error
+                            : resp.status === 400 ? 'This page has expired. Please upload the file again.'
+                            : 'Could not generate insights.';
                         return;
                     }
 
-                    statusEl.textContent = 'Insights ready — see below.';
+                    statusEl.textContent = 'Insights are ready below.';
                     outEl.innerHTML = DOMPurify.sanitize(marked.parse(data.insights));
 
                     if (section) {
@@ -573,6 +568,8 @@
 
                 (function () {
                     const reportBtn = document.getElementById('generateReportBtn');
+                    const pdfBtn = document.getElementById('downloadPdfBtn');
+                    const statusEl = document.getElementById('reportStatus');
                     if (!reportBtn) return;
 
                     // Profile data from the server-side model.
@@ -591,7 +588,46 @@
                                         .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
                     }
 
-                    reportBtn.addEventListener('click', function () {
+                    function showStatus(message) {
+                        statusEl.textContent = message;
+                        statusEl.hidden = !message;
+                    }
+
+                    pdfBtn.addEventListener('click', async function () {
+                        showStatus('');
+
+                        const insightsEl = document.getElementById('insightsOutput');
+                        const parts = {
+                            tables: ['numericStatsTable', 'textStatsTable']
+                                .map(id => document.getElementById(id)).filter(Boolean),
+                            chart: typeof window.__getChartImage === 'function' && window.__getChartImage()
+                                ? document.getElementById('mainChart') : null,
+                            insights: insightsEl && insightsEl.textContent.trim() ? insightsEl : null
+                        };
+
+                        // The PDF fonts can't show every script (Chinese, Arabic and so on). The browser can.
+                        const text = [report.fileName, ...Object.keys(report.missingPerColumn),
+                            ...parts.tables.map(t => t.textContent), parts.insights ? parts.insights.textContent : ''].join(' ');
+                        if (!window.reportPdf.canWrite(text)) {
+                            showStatus('This report has characters the PDF download can\'t show. In the print window, choose "Save as PDF" instead.');
+                            openPrintReport();
+                            return;
+                        }
+
+                        pdfBtn.disabled = true;
+                        try {
+                            await window.reportPdf.download(report, parts);
+                        } catch (e) {
+                            console.error(e);
+                            showStatus('Could not create the PDF. Check your internet connection, or use Print and choose "Save as PDF".');
+                        } finally {
+                            pdfBtn.disabled = false;
+                        }
+                    });
+
+                    document.getElementById('printReportBtn').addEventListener('click', openPrintReport);
+
+                    function openPrintReport() {
                         // Snapshot the current chart, if one exists.
                         let chartImg = null;
                         if (typeof window.__getChartImage === 'function') {
@@ -684,7 +720,7 @@
                                 URL.revokeObjectURL(url);
                             }, 300);
                         };
-                    });
+                    }
                 })();
     </script>
 }

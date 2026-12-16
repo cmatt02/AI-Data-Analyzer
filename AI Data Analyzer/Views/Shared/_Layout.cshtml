@@ -3,46 +3,37 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>@ViewData["Title"] - AI_Data_Analyzer</title>
+    <title>@ViewData["Title"] - AI Data Analyzer</title>
     <script type="importmap"></script>
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/AI_Data_Analyzer.styles.css" asp-append-version="true" />
 </head>
 <body>
-    <header>
-        <nav class="navbar navbar-expand-sm navbar-toggleable-sm navbar-light bg-white border-bottom box-shadow mb-3">
-            <div class="container-fluid">
-                <a class="navbar-brand" asp-area="" asp-controller="Home" asp-action="Index">AI_Data_Analyzer</a>
-                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target=".navbar-collapse" aria-controls="navbarSupportedContent"
-                        aria-expanded="false" aria-label="Toggle navigation">
-                    <span class="navbar-toggler-icon"></span>
-                </button>
-                <div class="navbar-collapse collapse d-sm-inline-flex justify-content-between">
-                    <ul class="navbar-nav flex-grow-1">
-                        <li class="nav-item">
-                            <a class="nav-link text-dark" asp-area="" asp-controller="Home" asp-action="Index">Home</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link text-dark" asp-area="" asp-controller="Home" asp-action="Privacy">Privacy</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link text-dark" asp-controller="Datasets" asp-action="Upload">Upload CSV</a>
-                        </li>
-                    </ul>
-                </div>
-            </div>
+    <header class="site-header">
+        <nav class="bar" aria-label="Main">
+            <a class="brand" asp-controller="Home" asp-action="Index">
+                <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+                    <rect width="26" height="26" rx="3" fill="#fff" />
+                    <rect y="5" width="26" height="5" fill="#b9dcc6" />
+                    <rect y="15" width="26" height="5" fill="#b9dcc6" />
+                    <rect x="11" y="10" width="15" height="5" fill="#ffd84d" />
+                </svg>
+                AI Data Analyzer
+            </a>
+            <a asp-controller="Home" asp-action="Privacy">Privacy</a>
+            <a class="btn btn-sm btn-highlight" asp-controller="Datasets" asp-action="Upload">Upload a file</a>
         </nav>
     </header>
-    <div class="container">
-        <main role="main" class="pb-3">
-            @RenderBody()
-        </main>
-    </div>
 
-    <footer class="border-top footer text-muted">
-        <div class="container">
-            &copy; 2026 - AI_Data_Analyzer - <a asp-area="" asp-controller="Home" asp-action="Privacy">Privacy</a>
+    <main>
+        @RenderBody()
+    </main>
+
+    <footer class="site-footer">
+        <div class="bar">
+            <span>&copy; 2026 AI Data Analyzer</span>
+            <a asp-controller="Home" asp-action="Privacy">How your files are handled</a>
         </div>
     </footer>
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
