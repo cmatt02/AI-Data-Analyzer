@@ -299,7 +299,7 @@ namespace AI_Data_Analyzer.Services
             {
                 var numbers = Enumerable.Range(0, columns).Select(c => (Col: c, Value: Number(row, c)))
                     .Where(x => x.Value.HasValue).Select(x => (x.Col, Value: x.Value!.Value)).ToList();
-                bool hasText = numbers.Count < row.Filled;
+                bool hasText = numbers.Count < row.Cells.Count(c => c != "" && !NumberFormatDetector.IsPlaceholder(c));
 
                 bool labelled = row.Cells.Any(c => TotalOnly.IsMatch(c))
                     || (row.Filled < typical && row.Cells.Any(c => TotalLabel.IsMatch(c)));

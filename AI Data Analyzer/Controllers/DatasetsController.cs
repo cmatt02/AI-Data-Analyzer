@@ -14,6 +14,9 @@ namespace AI_Data_Analyzer.Controllers
         // The whole request is a little larger than the file. Anything beyond this is cut off.
         private const int MaxRequestBytes = (MaxFileMegabytes + 2) * 1024 * 1024;
 
+        // A column counts as numeric when at least this share of its values are numbers.
+        private const double MostlyNumeric = 0.8;
+
         // Debit and credit: each row of a journal fills one of the two.
         private static readonly Regex DebitName = new(@"^(debit|debet)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex CreditName = new(@"^(credit|kredit)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -197,6 +200,18 @@ namespace AI_Data_Analyzer.Controllers
             notes.AddRange(table.Notes);
             headers = MakeUniqueHeaders(headers, notes);
 
+            // "-" and "N/A" mean there is no value. The preview still shows them as written.
+            var previewRows = dataRows.Take(5).Prepend(headers).ToList();
+            int placeholders = 0;
+            dataRows = dataRows.Select(cells => cells.Select(cell =>
+            {
+                if (!NumberFormatDetector.IsPlaceholder(cell)) return cell;
+                placeholders++;
+                return "";
+            }).ToArray()).ToList();
+            if (placeholders > 0)
+                notes.Add($"{placeholders} {(placeholders == 1 ? "cell" : "cells")} with \"-\" or \"N/A\" {(placeholders == 1 ? "is" : "are")} treated as empty.");
+
             // Profiling
             var missingPerColumn = headers.ToDictionary(h => h, h => 0);
             var numericColumns = new List<string>();
@@ -269,15 +284,38 @@ namespace AI_Data_Analyzer.Controllers
                     }
                 }
 
-                bool hasValues = dataRows.Any(r => col < r.Length && r[col] != "");
-                bool isNumeric = hasValues
-                    && textValues[col].All(v => NumberFormatDetector.TryParse(v, styles[col], out _));
+                // A few unreadable cells shouldn't cost a numeric column its statistics.
+                var unreadable = textValues[col]
+                    .Where(v => !NumberFormatDetector.TryParse(v, styles[col], out _)).ToList();
+                int excelNumbers = Enumerable.Range(0, dataRows.Count).Count(row => ExcelNumber(row, col) != null);
+                int filled = excelNumbers + textValues[col].Count;
+                int readable = filled - unreadable.Count;
+                bool isNumeric = readable > 0
+                    && (unreadable.Count == 0 || (readable >= 4 && readable >= filled * MostlyNumeric));
+
+                // Adding rupiah to dollars, or 12% to 0.12, would give a meaningless total.
+                var units = textValues[col].Except(unreadable).Select(NumberFormatDetector.UnitOf).Distinct().ToList();
+                bool mixesUnits = units.Count(u => u != "") > 1;
+                bool mixesPercent = units.Contains("%") && (
+                    Enumerable.Range(0, dataRows.Count).Any(row => ExcelNumber(row, col) is double n && n != 0)
+                    || textValues[col].Any(v => NumberFormatDetector.UnitOf(v) == ""
+                        && NumberFormatDetector.TryParse(v, styles[col], out var n) && n != 0));
+                if (isNumeric && (mixesUnits || mixesPercent))
+                {
+                    textColumns.Add(headers[col]);
+                    notes.Add(mixesUnits
+                        ? $"\"{headers[col]}\" mixes units ({string.Join(", ", units.Where(u => u != ""))}), so it is treated as text."
+                        : $"\"{headers[col]}\" mixes percentages with plain numbers, so it is treated as text.");
+                    continue;
+                }
 
                 if (!isNumeric)
                 {
                     textColumns.Add(headers[col]);
                     if (styles[col] == DecimalStyle.Mixed)
                         notes.Add($"\"{headers[col]}\" mixes decimal commas and decimal dots, so it is treated as text.");
+                    else if (readable * 2 >= filled && readable > 0)
+                        notes.Add($"\"{headers[col]}\" is treated as text, because only {readable} of its {filled} values are numbers.");
                     continue;
                 }
 
@@ -291,7 +329,9 @@ namespace AI_Data_Analyzer.Controllers
                 numericColumns.Add(headers[col]);
 
                 // Show how separators were read, so a wrong guess is visible.
-                var example = textValues[col].FirstOrDefault(v => v.Contains('.') || v.Contains(','));
+                var example = textValues[col].FirstOrDefault(v =>
+                    (v.Contains('.') || v.Contains(',') || NumberFormatDetector.UnitOf(v) != "")
+                    && NumberFormatDetector.TryParse(v, styles[col], out _));
                 if (example != null && NumberFormatDetector.TryParse(example, styles[col], out var exampleValue))
                 {
                     var reading = exampleValue.ToString(CultureInfo.InvariantCulture);
@@ -316,6 +356,12 @@ namespace AI_Data_Analyzer.Controllers
                 {
                     notes.Add($"\"{headers[col]}\" looks like a row number or ID, so it is left out of the statistics and charts.");
                     continue;
+                }
+
+                if (unreadable.Count > 0)
+                {
+                    var listed = string.Join(", ", unreadable.Distinct().Take(3).Select(v => $"\"{(v.Length > 30 ? v[..30] + "…" : v)}\""));
+                    notes.Add($"\"{headers[col]}\": {unreadable.Count} {(unreadable.Count == 1 ? "value" : "values")} couldn't be read as a number and {(unreadable.Count == 1 ? "is" : "are")} left out ({listed}).");
                 }
 
                 numericValues[headers[col]] = values;
@@ -358,7 +404,7 @@ namespace AI_Data_Analyzer.Controllers
                 RowCount = dataRows.Count,
                 ColumnCount = headers.Length,
                 Headers = headers.ToList(),
-                PreviewRows = dataRows.Take(5).Prepend(headers).ToList(),
+                PreviewRows = previewRows,
                 OptionalColumns = isJournal ? [headers[debit[0]], headers[credit[0]]] : [],
 
                 MissingValuesPerColumn = missingPerColumn,
