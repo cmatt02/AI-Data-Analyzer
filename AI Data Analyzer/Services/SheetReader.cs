@@ -81,7 +81,15 @@ namespace AI_Data_Analyzer.Services
 
             while (!parser.EndOfData)
             {
-                var fields = parser.ReadFields();
+                string[]? fields;
+                try { fields = parser.ReadFields(); }
+                catch (MalformedLineException)
+                {
+                    var text = (parser.ErrorLine ?? "").Split('\n')[0].Trim();
+                    if (text.Length > 60) text = text[..60] + "…";
+                    throw new SheetException($"Line {parser.ErrorLineNumber} has a quotation mark (\") in the wrong place. "
+                        + $"Remove the quotation mark, or write it twice (\"\") if it belongs to the text, then upload the file again. The line is: {text}");
+                }
                 if (fields == null) continue;
                 CheckSize(cellCount += fields.Length);
                 rows.Add(new SheetRow
@@ -95,7 +103,8 @@ namespace AI_Data_Analyzer.Services
             return new RawSheet([], "", rows, FindHeader(rows));
         }
 
-        // Titles above the table have few separators, so the busiest early line decides.
+        // In a table, every row has the same number of separators. Commas in a title or in
+        // numbers such as 1,5 don't repeat that regularly, so the steadiest separator wins.
         private static char DetectDelimiter(MemoryStream file)
         {
             file.Position = 0;
@@ -103,13 +112,26 @@ namespace AI_Data_Analyzer.Services
             var lines = new List<string>();
             while (lines.Count < HeaderSearchRows && reader.ReadLine() is { } line) lines.Add(line);
 
-            return new[] { ',', ';', '\t', '|' }
-                .Select(d => (Delimiter: d, First: lines.FirstOrDefault()?.Count(c => c == d) ?? 0,
-                    Most: lines.Select(l => l.Count(c => c == d)).DefaultIfEmpty().Max()))
-                // A separator in the first line wins: "a;b" with "1,5;2,5" below is still ';'.
-                .OrderByDescending(x => x.First)
-                .ThenByDescending(x => x.Most)
-                .First().Delimiter;
+            // The comma comes last, because on a tie it is more likely a decimal comma.
+            var best = new[] { ';', '\t', '|', ',' }
+                .Select(d => (Delimiter: d, Steady: lines.Select(l => CountOutsideQuotes(l, d))
+                    .Where(n => n > 0).GroupBy(n => n).Select(g => g.Count()).DefaultIfEmpty().Max()))
+                .MaxBy(x => x.Steady);
+            return best.Steady > 0 ? best.Delimiter : ',';
+        }
+
+        private static int CountOutsideQuotes(string line, char delimiter)
+        {
+            int count = 0;
+            bool quoted = false, fieldStart = true;
+            foreach (char c in line)
+            {
+                // A quote opens a field only at its start, so 5" in the middle is plain text.
+                if (c == '"' && (quoted || fieldStart)) quoted = !quoted;
+                else if (c == delimiter && !quoted) count++;
+                fieldStart = c == delimiter;
+            }
+            return count;
         }
 
         private static RawSheet ReadExcel(MemoryStream file, string? sheetName)
@@ -164,6 +186,15 @@ namespace AI_Data_Analyzer.Services
             if (value.IsNumber)
             {
                 double number = value.GetNumber();
+
+                // Excel stores 5% as 0.05. Read it as 5%, the same as in a CSV file.
+                var format = cell.Style.NumberFormat;
+                if (format.NumberFormatId is 9 or 10 || format.Format.Contains('%'))
+                {
+                    // 15 digits, because 0.07 x 100 would otherwise give 7.000000000000001.
+                    var percent = (number * 100).ToString("G15", CultureInfo.InvariantCulture);
+                    return (percent + "%", double.Parse(percent, CultureInfo.InvariantCulture));
+                }
                 return (number.ToString(CultureInfo.InvariantCulture), number);
             }
             if (value.IsDateTime)

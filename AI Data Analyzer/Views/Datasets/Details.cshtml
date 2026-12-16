@@ -108,6 +108,7 @@
                                 const histograms = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Histograms));
                                 const categories = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Categories));
                                 const rowCount = @Model.RowCount;
+                                const percentColumns = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.NumericStats.Where(s => s.IsPercent).Select(s => s.Column)));
 
                                 const COLOR = '#0b7a58';
                                 Chart.defaults.font.family = 'Archivo, "Segoe UI", Arial, sans-serif';
@@ -119,7 +120,8 @@
                                 const measureEl = byId('chartMeasureSelect');
                                 const columnEl = byId('chartColumnSelect');
                                 const categoryEl = byId('chartCategorySelect');
-                                const fmt = v => v.toLocaleString('en-US', { maximumSignificantDigits: 6 });
+                                const fmt = v => v.toLocaleString('en-US',
+                                    Math.abs(v) >= 100 ? { maximumFractionDigits: 2 } : { maximumSignificantDigits: 6 });
                                 const shorten = s => s.length > 24 ? s.slice(0, 23) + '…' : s;
                                 let chart = null;
 
@@ -190,6 +192,13 @@
 
                                 function render() {
                                     const type = typeEl.value;
+
+                                    // Adding up percentages means nothing, so only offer their average.
+                                    const total = measureEl.querySelector('[value="total"]');
+                                    if (total) {
+                                        total.disabled = percentColumns.includes(columnEl.value);
+                                        if (total.disabled && measureEl.value === 'total') measureEl.value = 'average';
+                                    }
                                     const measure = measureEl.value;
 
                                     // Show only the choices that apply to this chart.
@@ -376,12 +385,12 @@
                                     <tr>
                                         <td>@stat.Column</td>
                                         <td class="text-end">@stat.Count</td>
-                                        <td class="text-end">@DatasetStatistics.Format(stat.Sum)</td>
-                                        <td class="text-end">@DatasetStatistics.Format(stat.Mean)</td>
-                                        <td class="text-end">@DatasetStatistics.Format(stat.Median)</td>
-                                        <td class="text-end">@DatasetStatistics.Format(stat.Min)</td>
-                                        <td class="text-end">@DatasetStatistics.Format(stat.Max)</td>
-                                        <td class="text-end">@DatasetStatistics.Format(stat.StdDev)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.Sum, stat.IsPercent)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.Mean, stat.IsPercent)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.Median, stat.IsPercent)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.Min, stat.IsPercent)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.Max, stat.IsPercent)</td>
+                                        <td class="text-end">@DatasetStatistics.Format(stat.StdDev, stat.IsPercent)</td>
                                         <td class="text-end">@(stat.Outliers?.ToString() ?? "—")</td>
                                     </tr>
                                 }

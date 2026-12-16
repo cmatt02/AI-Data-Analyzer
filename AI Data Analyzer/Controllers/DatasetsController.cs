@@ -265,6 +265,8 @@ namespace AI_Data_Analyzer.Controllers
             var seriesLabels = Enumerable.Range(1, pointCount).Select(n => n.ToString()).ToList();
             var numericSeries = new Dictionary<string, List<double?>>();
 
+            var percentColumns = new HashSet<string>();
+
             // Every row's value for the columns worth calculating with (IDs are left out).
             var numericValues = new Dictionary<string, List<double?>>();
 
@@ -294,10 +296,12 @@ namespace AI_Data_Analyzer.Controllers
                     && (unreadable.Count == 0 || (readable >= 4 && readable >= filled * MostlyNumeric));
 
                 // Adding rupiah to dollars, or 12% to 0.12, would give a meaningless total.
-                var units = textValues[col].Except(unreadable).Select(NumberFormatDetector.UnitOf).Distinct().ToList();
+                bool IsExcelPercent(int row) => ExcelNumber(row, col) != null && dataRows[row][col].EndsWith('%');
+                var units = textValues[col].Except(unreadable).Select(NumberFormatDetector.UnitOf).ToHashSet();
+                if (Enumerable.Range(0, dataRows.Count).Any(IsExcelPercent)) units.Add("%");
                 bool mixesUnits = units.Count(u => u != "") > 1;
                 bool mixesPercent = units.Contains("%") && (
-                    Enumerable.Range(0, dataRows.Count).Any(row => ExcelNumber(row, col) is double n && n != 0)
+                    Enumerable.Range(0, dataRows.Count).Any(row => ExcelNumber(row, col) is double n && n != 0 && !IsExcelPercent(row))
                     || textValues[col].Any(v => NumberFormatDetector.UnitOf(v) == ""
                         && NumberFormatDetector.TryParse(v, styles[col], out var n) && n != 0));
                 if (isNumeric && (mixesUnits || mixesPercent))
@@ -326,21 +330,6 @@ namespace AI_Data_Analyzer.Controllers
                     continue;
                 }
 
-                numericColumns.Add(headers[col]);
-
-                // Show how separators were read, so a wrong guess is visible.
-                var example = textValues[col].FirstOrDefault(v =>
-                    (v.Contains('.') || v.Contains(',') || NumberFormatDetector.UnitOf(v) != "")
-                    && NumberFormatDetector.TryParse(v, styles[col], out _));
-                if (example != null && NumberFormatDetector.TryParse(example, styles[col], out var exampleValue))
-                {
-                    var reading = exampleValue.ToString(CultureInfo.InvariantCulture);
-                    if (assumed)
-                        notes.Add($"\"{headers[col]}\": {example} is read as {reading}. This is a guess, because the file doesn't make the format clear.");
-                    else if (example != reading)
-                        notes.Add($"\"{headers[col]}\": {example} is read as {reading}.");
-                }
-
                 var values = new List<double?>(dataRows.Count);
                 for (int row = 0; row < dataRows.Count; row++)
                 {
@@ -350,6 +339,33 @@ namespace AI_Data_Analyzer.Controllers
                         && NumberFormatDetector.TryParse(cells[col], styles[col], out var parsed))
                         value = parsed;
                     values.Add(value);
+                }
+
+                bool isYear = DatasetStatistics.LooksLikeYear(headers[col], values);
+                if (isYear || DatasetStatistics.LooksLikePhoneOrCode(headers[col], textValues[col], values))
+                {
+                    textColumns.Add(headers[col]);
+                    notes.Add(isYear
+                        ? $"\"{headers[col]}\" holds years, so it is used for grouping and not added up."
+                        : $"\"{headers[col]}\" holds phone numbers or codes, so it is treated as text and not added up.");
+                    continue;
+                }
+
+                numericColumns.Add(headers[col]);
+                if (units.Contains("%")) percentColumns.Add(headers[col]);
+
+                // Show how separators were read, so a wrong guess is visible.
+                var example = textValues[col].FirstOrDefault(v =>
+                    (v.Contains('.') || v.Contains(',') || NumberFormatDetector.UnitOf(v) != "")
+                    && NumberFormatDetector.TryParse(v, styles[col], out _));
+                if (example != null && NumberFormatDetector.TryParse(example, styles[col], out var exampleValue))
+                {
+                    var reading = exampleValue.ToString(CultureInfo.InvariantCulture)
+                        + (units.Contains("%") ? "%" : "");
+                    if (assumed)
+                        notes.Add($"\"{headers[col]}\": {example} is read as {reading}. This is a guess, because the file doesn't make the format clear.");
+                    else if (example != reading)
+                        notes.Add($"\"{headers[col]}\": {example} is read as {reading}.");
                 }
 
                 if (DatasetStatistics.LooksLikeId(headers[col], values))
@@ -373,7 +389,7 @@ namespace AI_Data_Analyzer.Controllers
             var histograms = new Dictionary<string, Histogram>();
             foreach (var (name, values) in numericValues)
             {
-                numericStats.Add(DatasetStatistics.Describe(name, values));
+                numericStats.Add(DatasetStatistics.Describe(name, values, percentColumns.Contains(name)));
                 if (DatasetStatistics.BuildHistogram(values) is { } histogram)
                     histograms[name] = histogram;
             }

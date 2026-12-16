@@ -5,7 +5,7 @@ namespace AI_Data_Analyzer.Services
 {
     public record NumericColumnStats(
         string Column, int Count, double? Mean, double? Median, double? Min, double? Max,
-        double? StdDev, int? Outliers, double? Sum);
+        double? StdDev, int? Outliers, double? Sum, bool IsPercent = false);
 
     public record ValueCount(string Value, int Count);
 
@@ -35,6 +35,31 @@ namespace AI_Data_Analyzer.Services
             @"^(coa|acc(oun)?t\.?\s*(no|code|number)?|code|kode|nik|npwp|nip|nim|zip)\.?$|^(kode|no\.?|nomor)[_\s-]*(akun|coa|rek|pos|telp|hp|barang|customer|pelanggan|supplier)|[_\s-](code|kode|coa)$",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        private static readonly Regex YearName = new(
+            @"(^|[\s_-])(tahun|thn|year|yr|periode?)([\s_-]|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex PhoneName = new(
+            @"(^|[\s_.-])(phone|telp|telepon|telephone|tlp|hp|handphone|ponsel|whatsapp|wa|mobile|fax)([\s_.-]|$)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        // 0812..., 00123 or +62812...: real amounts are never written like this.
+        private static readonly Regex LabelDigits = new(@"^(0\d+|\+\d{9,})$", RegexOptions.Compiled);
+
+        /// <summary>
+        /// True for years, such as 2024 in a column called "Tahun". They are useful for
+        /// grouping, but their total means nothing.
+        /// </summary>
+        public static bool LooksLikeYear(string column, List<double?> values) =>
+            YearName.IsMatch(column.Trim())
+            && values.All(v => v is null || (v == Math.Floor(v.Value) && v is >= 1900 and <= 2100));
+
+        /// <summary>True for phone numbers and codes written with leading zeros.</summary>
+        public static bool LooksLikePhoneOrCode(string column, IEnumerable<string> textValues, List<double?> values) =>
+            textValues.Any(v => LabelDigits.IsMatch(v))
+            // Excel drops the leading zero, so there the column name and the length decide.
+            || (PhoneName.IsMatch(column.Trim())
+                && values.All(v => v is null || (v == Math.Floor(v.Value) && v >= 1e8)));
+
         /// <summary>
         /// True for numbers used as labels, such as account codes. Adding them up means
         /// nothing, but grouping by them does.
@@ -58,11 +83,11 @@ namespace AI_Data_Analyzer.Services
                 && present.Zip(present.Skip(1), (a, b) => b - a).All(step => step == 1);
         }
 
-        public static NumericColumnStats Describe(string column, List<double?> values)
+        public static NumericColumnStats Describe(string column, List<double?> values, bool isPercent = false)
         {
             var sorted = Sorted(values);
             int n = sorted.Count;
-            if (n == 0) return new(column, 0, null, null, null, null, null, null, null);
+            if (n == 0) return new(column, 0, null, null, null, null, null, null, null, isPercent);
 
             double mean = sorted.Average();
 
@@ -82,7 +107,9 @@ namespace AI_Data_Analyzer.Services
             }
 
             return new(column, n, Finite(mean), Finite(Quantile(sorted, 0.5)),
-                sorted[0], sorted[^1], stdDev, outliers, Finite(sorted.Sum()));
+                sorted[0], sorted[^1], stdDev, outliers,
+                // Percentages can be averaged, but their total means nothing.
+                isPercent ? null : Finite(sorted.Sum()), isPercent);
         }
 
         public static TextColumnStats Describe(string column, IEnumerable<string> values)
@@ -148,8 +175,9 @@ namespace AI_Data_Analyzer.Services
         }
 
         /// <summary>Number for display: 1,234.5 style, with detail suited to its size.</summary>
-        public static string Format(double? value)
+        public static string Format(double? value, bool isPercent = false)
         {
+            if (isPercent && value.HasValue) return Format(value) + "%";
             if (value is not double v) return "—";
             double size = Math.Abs(v);
             var format = size >= 1e15 || (size > 0 && size < 0.001) ? "0.###E+0"

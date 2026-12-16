@@ -34,8 +34,8 @@ namespace AI_Data_Analyzer.Services
             {
                 sb.AppendLine("### What stands out");
                 if (skewed != null)
-                    sb.AppendLine($"- {Name(skewed.Column)} ranges from {Number(skewed.Min)} to {Number(skewed.Max)}, "
-                        + $"with a mean of {Number(skewed.Mean)} and a median of {Number(skewed.Median)}.");
+                    sb.AppendLine($"- {Name(skewed.Column)} ranges from {Number(skewed.Min, skewed)} to {Number(skewed.Max, skewed)}, "
+                        + $"with a mean of {Number(skewed.Mean, skewed)} and a median of {Number(skewed.Median, skewed)}.");
                 if (grouped != null)
                 {
                     // Several values can share first place, so "most common" would be wrong.
@@ -77,7 +77,8 @@ namespace AI_Data_Analyzer.Services
             return sb.ToString().Trim();
         }
 
-        private static string Number(double? value) => DatasetStatistics.Format(value);
+        private static string Number(double? value, NumericColumnStats column) =>
+            DatasetStatistics.Format(value, column.IsPercent);
 
         private static string Count(int n, string noun) => $"{n} {noun}{(n == 1 ? "" : "s")}";
 
