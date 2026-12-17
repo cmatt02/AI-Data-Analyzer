@@ -176,7 +176,8 @@ namespace AI_Data_Analyzer.Tests
             var (status, text) = Generate(ai, Request(Sales()));
 
             Assert.Equal(200, status);
-            Assert.Equal("Sales peaked in October.", text);
+            Assert.StartsWith("Sales peaked in October.", text);
+            Assert.Contains("Written by AI", text); // readers should know to check it
             Assert.Equal("test-key", ai.Key);
             Assert.Contains("Oct 2026", ai.Body);
         }

@@ -58,6 +58,11 @@ dotnet user-secrets set "Insights:DemoMode" "false"
 
 To use another model, set `Anthropic:Model` the same way. Request limits are under `Limits` in `appsettings.json`.
 
+## Put it online
+
+- On a hosting service, set `Hosting__ProxyCount` to the number of proxies in front of the app (usually `1`). Otherwise all visitors share one rate limit.
+- Keep demo mode on for a public site, or set a spending limit for your Anthropic key first. The app's own daily limit resets when it restarts.
+
 ## Run the tests
 
 From the repository folder:

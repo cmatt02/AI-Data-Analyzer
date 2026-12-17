@@ -90,7 +90,8 @@ namespace AI_Data_Analyzer.Controllers
                 if (string.IsNullOrEmpty(text))
                     return Error(502, "The AI returned an empty answer. Please try again.");
 
-                return Json(new { insights = text });
+                // Added here, so the page, the PDF and the printed report all show it.
+                return Json(new { insights = text + "\n\n" + AiNote });
             }
             catch (TaskCanceledException)
             {
@@ -107,6 +108,8 @@ namespace AI_Data_Analyzer.Controllers
                 return Error(500, "Something went wrong while generating insights.");
             }
         }
+
+        private const string AiNote = "*Written by AI. Check important numbers against the tables.*";
 
         private ObjectResult Error(int status, string message) => StatusCode(status, new { error = message });
 

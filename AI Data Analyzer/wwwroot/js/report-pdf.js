@@ -3,9 +3,12 @@
 window.reportPdf = (function () {
     'use strict';
 
+    // The browser refuses a file that doesn't match its fingerprint.
     const LIBRARIES = [
-        'https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js',
-        'https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.9/dist/jspdf.plugin.autotable.min.js'
+        ['https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js',
+            'sha384-qovJwSBbRDPP5cEjCp8S0UP66wrvnjaa60XMOGzTNanrThcrGfXfnZkvgY8N1KT3'],
+        ['https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.9/dist/jspdf.plugin.autotable.min.js',
+            'sha384-A77YsHWitrPuAj8E0AuB033EXzymUxIajnWKPzrrzqFoYYSCEpFennDUjMG2R1L3']
     ];
     const MARGIN = 15; // mm
     const PT = 0.3528; // one point in mm
@@ -32,9 +35,11 @@ window.reportPdf = (function () {
 
     let loading = null;
     function loadLibraries() {
-        loading ??= LIBRARIES.reduce((previous, src) => previous.then(() => new Promise((resolve, reject) => {
+        loading ??= LIBRARIES.reduce((previous, [src, integrity]) => previous.then(() => new Promise((resolve, reject) => {
             const script = document.createElement('script');
             script.src = src;
+            script.integrity = integrity;
+            script.crossOrigin = 'anonymous';
             script.onload = resolve;
             script.onerror = () => reject(new Error('Could not load ' + src));
             document.head.appendChild(script);
