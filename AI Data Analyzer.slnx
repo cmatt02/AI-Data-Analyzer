@@ -1,3 +1,4 @@
 <Solution>
+  <Project Path="AI Data Analyzer.Tests/AI_Data_Analyzer.Tests.csproj" />
   <Project Path="AI Data Analyzer/AI_Data_Analyzer.csproj" />
 </Solution>
