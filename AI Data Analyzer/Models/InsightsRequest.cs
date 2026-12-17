@@ -13,10 +13,15 @@ namespace AI_Data_Analyzer.Models
         public List<string> NumericColumns { get; set; } = new();
         public List<string> TextColumns { get; set; } = new();
         public Dictionary<string, int> MissingValuesPerColumn { get; set; } = new();
+        public Dictionary<string, int> UnreadablePerColumn { get; set; } = new();
 
         // Calculated from every row. ID-like columns are not included.
         public List<NumericColumnStats> NumericStats { get; set; } = new();
         public List<TextColumnStats> TextStats { get; set; } = new();
+        public List<DateColumnStats> DateStats { get; set; } = new();
+
+        // Totals per category and per period, for the most useful columns.
+        public List<Breakdown> Breakdowns { get; set; } = new();
 
         // Header + a few sample rows, split into cells, for light context.
         public List<string[]> SampleRows { get; set; } = new();

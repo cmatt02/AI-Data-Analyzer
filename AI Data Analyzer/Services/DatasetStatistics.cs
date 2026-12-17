@@ -5,7 +5,8 @@ namespace AI_Data_Analyzer.Services
 {
     public record NumericColumnStats(
         string Column, int Count, double? Mean, double? Median, double? Min, double? Max,
-        double? StdDev, int? Outliers, double? Sum, bool IsPercent = false);
+        double? StdDev, int? Outliers, double? Sum, bool IsPercent = false,
+        double? LowestOutlier = null, double? HighestOutlier = null);
 
     public record ValueCount(string Value, int Count);
 
@@ -21,6 +22,9 @@ namespace AI_Data_Analyzer.Services
     public record CategoryBreakdown(
         List<string> Names, List<int> Rows,
         Dictionary<string, List<double?>> Sums, Dictionary<string, List<int>> ValueCounts);
+
+    /// <summary>First and last are written out for display. Days is 0 when only months are known.</summary>
+    public record DateColumnStats(string Column, int Count, string First, string Last, int Days);
 
     /// <summary>Statistics and chart summaries, always calculated from every row.</summary>
     public static class DatasetStatistics
@@ -52,6 +56,17 @@ namespace AI_Data_Analyzer.Services
         public static bool LooksLikeYear(string column, List<double?> values) =>
             YearName.IsMatch(column.Trim())
             && values.All(v => v is null || (v == Math.Floor(v.Value) && v is >= 1900 and <= 2100));
+
+        private static readonly Regex PrivateName = new(
+            @"(^|[\s_.-])(e-?mail|surel|nik|ktp|npwp|passport|paspor|rekening|no\.?[\s_-]*rek|bpjs)([\s_.-]|$)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>
+        /// True when a column is named like a phone number, email address or ID number. The
+        /// values of such columns are never sent to the AI.
+        /// </summary>
+        public static bool HasPrivateName(string column) =>
+            PhoneName.IsMatch(column.Trim()) || PrivateName.IsMatch(column.Trim());
 
         /// <summary>True for phone numbers and codes written with leading zeros.</summary>
         public static bool LooksLikePhoneOrCode(string column, IEnumerable<string> textValues, List<double?> values) =>
@@ -99,17 +114,20 @@ namespace AI_Data_Analyzer.Services
             // Outliers: more than 1.5 x the interquartile range outside the middle half.
             // With fewer than 4 values the quartiles say nothing useful.
             int? outliers = null;
+            double? lowestOutlier = null, highestOutlier = null;
             if (n >= 4)
             {
                 double q1 = Quantile(sorted, 0.25), q3 = Quantile(sorted, 0.75);
                 double reach = 1.5 * (q3 - q1);
-                outliers = sorted.Count(v => v < q1 - reach || v > q3 + reach);
+                var outside = sorted.Where(v => v < q1 - reach || v > q3 + reach).ToList();
+                outliers = outside.Count;
+                if (outside.Count > 0) (lowestOutlier, highestOutlier) = (outside[0], outside[^1]);
             }
 
             return new(column, n, Finite(mean), Finite(Quantile(sorted, 0.5)),
                 sorted[0], sorted[^1], stdDev, outliers,
                 // Percentages can be averaged, but their total means nothing.
-                isPercent ? null : Finite(sorted.Sum()), isPercent);
+                isPercent ? null : Finite(sorted.Sum()), isPercent, lowestOutlier, highestOutlier);
         }
 
         public static TextColumnStats Describe(string column, IEnumerable<string> values)
@@ -162,6 +180,44 @@ namespace AI_Data_Analyzer.Services
                 .Select(g => (Name: g.Key, Rows: g.ToList()))
                 .ToList();
 
+            return Summarize(groups, numeric);
+        }
+
+        /// <summary>
+        /// Groups rows by day, month and year, in order of time. Periods without rows are kept,
+        /// so a quiet month shows as a gap. A period is left out when it would give too many bars.
+        /// </summary>
+        public static Dictionary<string, CategoryBreakdown> GroupByPeriod(
+            List<DateTime?> dates, bool hasDays, Dictionary<string, List<double?>> numeric)
+        {
+            var result = new Dictionary<string, CategoryBreakdown>();
+            var rows = dates.Select((date, row) => (date, row)).Where(x => x.date.HasValue)
+                .Select(x => (Date: x.date!.Value, Row: x.row)).ToList();
+            if (rows.Count == 0) return result;
+            DateTime first = rows.Min(x => x.Date), last = rows.Max(x => x.Date);
+
+            void Add(string period, int max, Func<DateTime, int> index, Func<int, string> name)
+            {
+                int count = index(last) - index(first) + 1;
+                if (count > max) return;
+                var groups = Enumerable.Range(0, count)
+                    .Select(i => (Name: name(index(first) + i), Rows: new List<int>())).ToList();
+                foreach (var (date, row) in rows) groups[index(date) - index(first)].Rows.Add(row);
+                result[period] = Summarize(groups, numeric);
+            }
+
+            if (hasDays)
+                Add("Day", 366, d => (int)(d - DateTime.UnixEpoch).TotalDays,
+                    i => DateDetector.Format(DateTime.UnixEpoch.AddDays(i)));
+            Add("Month", 240, d => d.Year * 12 + d.Month - 1,
+                i => DateDetector.Format(new DateTime(i / 12, i % 12 + 1, 1), hasDay: false));
+            Add("Year", 201, d => d.Year, i => i.ToString(CultureInfo.InvariantCulture));
+            return result;
+        }
+
+        private static CategoryBreakdown Summarize(
+            List<(string Name, List<int> Rows)> groups, Dictionary<string, List<double?>> numeric)
+        {
             var sums = new Dictionary<string, List<double?>>();
             var valueCounts = new Dictionary<string, List<int>>();
             foreach (var (column, values) in numeric)

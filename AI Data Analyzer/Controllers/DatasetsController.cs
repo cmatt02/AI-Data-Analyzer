@@ -14,7 +14,7 @@ namespace AI_Data_Analyzer.Controllers
         // The whole request is a little larger than the file. Anything beyond this is cut off.
         private const int MaxRequestBytes = (MaxFileMegabytes + 2) * 1024 * 1024;
 
-        // A column counts as numeric when at least this share of its values are numbers.
+        // A column counts as numeric (or as dates) when at least this share of its values can be read.
         private const double MostlyNumeric = 0.8;
 
         // Debit and credit: each row of a journal fills one of the two.
@@ -254,6 +254,89 @@ namespace AI_Data_Analyzer.Controllers
                 styles[col] = NumberFormatDetector.Detect(textValues[col]);
             }
 
+            // The same for dates: 16/12/2026 shows that the day comes first.
+            var dayOrders = textValues.Select(DateDetector.Detect).ToArray();
+            bool fileIsDayFirst = dayOrders.Contains(DayOrder.DayFirst);
+            bool fileIsMonthFirst = dayOrders.Contains(DayOrder.MonthFirst);
+
+            var yearColumns = new List<string>();
+            // Phone numbers, emails, ID numbers and customer codes. Their values are never sent to the AI.
+            var privateColumns = headers.Where(DatasetStatistics.HasPrivateName).ToHashSet();
+            var dateStats = new List<DateColumnStats>();
+            var dateValues = new Dictionary<string, (List<DateTime?> Dates, bool HasDays)>();
+
+            // Reads the column as dates, or returns false when it holds something else.
+            bool AddDates(int col)
+            {
+                var texts = textValues[col];
+                var order = dayOrders[col];
+                bool assumed = false;
+                if (order == DayOrder.Unknown)
+                {
+                    assumed = fileIsDayFirst == fileIsMonthFirst;
+                    order = !assumed && fileIsMonthFirst ? DayOrder.MonthFirst : DayOrder.DayFirst;
+                }
+
+                // Real numbers in the column mean these aren't dates.
+                int filled = dataRows.Count(r => col < r.Length && !string.IsNullOrWhiteSpace(r[col]));
+                if (texts.Count == 0 || texts.Count < filled) return false;
+
+                var dates = new List<DateTime?>(dataRows.Count);
+                var unreadable = new List<string>();
+                bool hasDays = false;
+                string? ambiguous = null, slashed = null;
+                foreach (var cells in dataRows)
+                {
+                    DateTime? date = null;
+                    if (col < cells.Length && !string.IsNullOrWhiteSpace(cells[col]))
+                    {
+                        if (DateDetector.TryParse(cells[col], order, out var parsed, out bool hasDay))
+                        {
+                            date = parsed;
+                            hasDays |= hasDay;
+                            if (slashed == null && cells[col].IndexOfAny(['/', '.']) >= 0) slashed = cells[col];
+                            if (ambiguous == null && DateDetector.IsAmbiguous(cells[col])) ambiguous = cells[col];
+                        }
+                        else
+                        {
+                            unreadable.Add(cells[col]);
+                            // Most text columns stop here after a few rows.
+                            if (filled - unreadable.Count < filled * MostlyNumeric) break;
+                        }
+                    }
+                    dates.Add(date);
+                }
+
+                int readable = filled - unreadable.Count;
+                if (readable < filled * MostlyNumeric || (unreadable.Count > 0 && readable < 4))
+                {
+                    if (order == DayOrder.Mixed)
+                        notes.Add($"\"{headers[col]}\" mixes dates with the day first and the month first, so it is treated as text.");
+                    return false;
+                }
+
+                // Show how dates were read, so a wrong guess is visible.
+                if ((ambiguous ?? slashed) is { } example && DateDetector.TryParse(example, order, out var shown, out bool shownDay))
+                    notes.Add($"\"{headers[col]}\": {example} is read as {DateDetector.Format(shown, shownDay)}."
+                        + (assumed && ambiguous != null ? " This is a guess, because the file doesn't show whether the day or the month comes first." : ""));
+                AddUnreadableNote(col, unreadable, "a date");
+
+                DateTime first = dates.Min()!.Value, last = dates.Max()!.Value;
+                dateStats.Add(new(headers[col], readable, DateDetector.Format(first, hasDays),
+                    DateDetector.Format(last, hasDays), hasDays ? (last - first).Days + 1 : 0));
+                dateValues[headers[col]] = (dates, hasDays);
+                return true;
+            }
+
+            var unreadablePerColumn = new Dictionary<string, int>();
+            void AddUnreadableNote(int col, List<string> unreadable, string kind)
+            {
+                if (unreadable.Count == 0) return;
+                unreadablePerColumn[headers[col]] = unreadable.Count;
+                var listed = string.Join(", ", unreadable.Distinct().Take(3).Select(v => $"\"{(v.Length > 30 ? v[..30] + "…" : v)}\""));
+                notes.Add($"\"{headers[col]}\": {unreadable.Count} {(unreadable.Count == 1 ? "value" : "values")} couldn't be read as {kind} and {(unreadable.Count == 1 ? "is" : "are")} left out ({listed}).");
+            }
+
             // Columns that settle their own format help decide the unclear ones.
             bool fileUsesDot = styles.Contains(DecimalStyle.Dot);
             bool fileUsesComma = styles.Contains(DecimalStyle.Comma);
@@ -315,6 +398,8 @@ namespace AI_Data_Analyzer.Controllers
 
                 if (!isNumeric)
                 {
+                    if (AddDates(col)) continue;
+
                     textColumns.Add(headers[col]);
                     if (styles[col] == DecimalStyle.Mixed)
                         notes.Add($"\"{headers[col]}\" mixes decimal commas and decimal dots, so it is treated as text.");
@@ -345,6 +430,8 @@ namespace AI_Data_Analyzer.Controllers
                 if (isYear || DatasetStatistics.LooksLikePhoneOrCode(headers[col], textValues[col], values))
                 {
                     textColumns.Add(headers[col]);
+                    if (isYear) yearColumns.Add(headers[col]);
+                    else privateColumns.Add(headers[col]);
                     notes.Add(isYear
                         ? $"\"{headers[col]}\" holds years, so it is used for grouping and not added up."
                         : $"\"{headers[col]}\" holds phone numbers or codes, so it is treated as text and not added up.");
@@ -374,11 +461,7 @@ namespace AI_Data_Analyzer.Controllers
                     continue;
                 }
 
-                if (unreadable.Count > 0)
-                {
-                    var listed = string.Join(", ", unreadable.Distinct().Take(3).Select(v => $"\"{(v.Length > 30 ? v[..30] + "…" : v)}\""));
-                    notes.Add($"\"{headers[col]}\": {unreadable.Count} {(unreadable.Count == 1 ? "value" : "values")} couldn't be read as a number and {(unreadable.Count == 1 ? "is" : "are")} left out ({listed}).");
-                }
+                AddUnreadableNote(col, unreadable, "a number");
 
                 numericValues[headers[col]] = values;
                 numericSeries[headers[col]] = values.Take(pointCount).ToList();
@@ -408,6 +491,18 @@ namespace AI_Data_Analyzer.Controllers
                     categories[headers[col]] = breakdown;
             }
 
+            var timelines = dateValues.ToDictionary(d => d.Key,
+                d => DatasetStatistics.GroupByPeriod(d.Value.Dates, d.Value.HasDays, numericValues));
+
+            // Whole months ("Desember 2026") are always complete, so they get no date range.
+            var dateRanges = dateValues.Where(d => d.Value.HasDays).ToDictionary(d => d.Key,
+                d => (d.Value.Dates.Min()!.Value, d.Value.Dates.Max()!.Value));
+            var breakdowns = InsightsBreakdowns.Build(
+                numericStats, categories, timelines, dateRanges, yearColumns, privateColumns);
+
+            // A column such as "Mobile" can also hold sales. Amounts aren't private.
+            privateColumns.ExceptWith(numericValues.Keys);
+
             // Default selection (avoid "time" if possible)
             var selected = numericValues.Keys.FirstOrDefault(c => !c.Equals("time", StringComparison.OrdinalIgnoreCase))
                            ?? numericValues.Keys.FirstOrDefault()
@@ -427,11 +522,21 @@ namespace AI_Data_Analyzer.Controllers
                 TotalMissingValues = missingPerColumn.Values.Sum(),
                 NumericColumns = numericColumns,
                 TextColumns = textColumns,
+                DateColumns = dateStats.Select(s => s.Column).ToList(),
+                YearColumns = yearColumns,
 
                 NumericStats = numericStats,
                 TextStats = textStats,
+                DateStats = dateStats,
                 Histograms = histograms,
                 Categories = categories,
+                Timelines = timelines,
+                Breakdowns = breakdowns,
+                UnreadablePerColumn = unreadablePerColumn,
+                InsightRows = previewRows.Select((cells, row) => row == 0 ? cells
+                    : cells.Select((cell, col) => col < headers.Length && cell != "" && privateColumns.Contains(headers[col])
+                        ? "(not sent)" : cell).ToArray()).ToList(),
+                InsightTextStats = textStats.Select(s => privateColumns.Contains(s.Column) ? s with { MostCommon = [] } : s).ToList(),
 
                 SeriesLabels = seriesLabels,
                 NumericSeries = numericSeries,

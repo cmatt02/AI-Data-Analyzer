@@ -42,7 +42,7 @@
                 </div>
                 <div class="panel-body">
 
-                    @if (Model.NumericSeries.Any() || Model.Categories.Any())
+                    @if (Model.NumericSeries.Any() || Model.Categories.Any() || Model.Timelines.Any())
                     {
                         var hasNumeric = Model.NumericSeries.Any();
 
@@ -50,6 +50,10 @@
                             <div>
                                 <label class="form-label small mb-1" for="chartTypeSelect">Chart</label>
                                 <select id="chartTypeSelect" class="form-select form-select-sm">
+                                    @if (Model.Timelines.Any())
+                                    {
+                                        <option value="time">Over time</option>
+                                    }
                                     @if (hasNumeric)
                                     {
                                         <option value="histogram">Histogram</option>
@@ -64,7 +68,7 @@
                                     }
                                 </select>
                             </div>
-                            <div data-charts="bar" hidden>
+                            <div data-charts="bar time" hidden>
                                 <label class="form-label small mb-1" for="chartMeasureSelect">Show</label>
                                 <select id="chartMeasureSelect" class="form-select form-select-sm">
                                     @if (hasNumeric)
@@ -93,6 +97,20 @@
                                     }
                                 </select>
                             </div>
+                            <div data-charts="time" hidden>
+                                <label class="form-label small mb-1" for="chartPeriodSelect">Per</label>
+                                <select id="chartPeriodSelect" class="form-select form-select-sm"></select>
+                            </div>
+                            @* Only a choice when the file has several date columns, so otherwise it stays hidden. *@
+                            <div data-charts="@(Model.Timelines.Count > 1 ? "time" : "")" hidden>
+                                <label class="form-label small mb-1" for="chartDateSelect">Date</label>
+                                <select id="chartDateSelect" class="form-select form-select-sm" style="max-width: 200px;">
+                                    @foreach (var col in Model.Timelines.Keys)
+                                    {
+                                        <option value="@col">@col</option>
+                                    }
+                                </select>
+                            </div>
                         </div>
 
                         <div id="chartBox" style="height:300px;">
@@ -107,6 +125,8 @@
                                 const series = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.NumericSeries));
                                 const histograms = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Histograms));
                                 const categories = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Categories));
+                                const timelines = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Timelines));
+                                const yearColumns = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.YearColumns));
                                 const rowCount = @Model.RowCount;
                                 const percentColumns = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.NumericStats.Where(s => s.IsPercent).Select(s => s.Column)));
 
@@ -120,7 +140,9 @@
                                 const measureEl = byId('chartMeasureSelect');
                                 const columnEl = byId('chartColumnSelect');
                                 const categoryEl = byId('chartCategorySelect');
-                                const fmt = v => v.toLocaleString('en-US',
+                                const periodEl = byId('chartPeriodSelect');
+                                const dateEl = byId('chartDateSelect');
+                                const fmt = v => v === null ? '—' : v.toLocaleString('en-US',
                                     Math.abs(v) >= 100 ? { maximumFractionDigits: 2 } : { maximumSignificantDigits: 6 });
                                 const shorten = s => s.length > 24 ? s.slice(0, 23) + '…' : s;
                                 let chart = null;
@@ -142,22 +164,57 @@
                                     };
                                 }
 
-                                // One bar per category, largest first; the long tail is grouped as "Other".
+                                const valueOf = (g, measure) => measure === 'rows' ? g.rows
+                                    : measure === 'total' ? (g.n ? g.sum : null)
+                                    : (g.n && g.sum !== null ? g.sum / g.n : null);
+
+                                const groupsOf = (c, measure, column) => c.Names.map((name, i) => ({
+                                    name, rows: c.Rows[i],
+                                    sum: measure === 'rows' ? 0 : c.Sums[column][i],
+                                    n: measure === 'rows' ? 0 : c.ValueCounts[column][i]
+                                }));
+
+                                const measureName = (measure, column) => measure === 'rows' ? 'Number of rows'
+                                    : (measure === 'total' ? 'Total ' : 'Average ') + column;
+
+                                // One bar per day, month or year, in order of time.
+                                function time(dateColumn, period, measure, column) {
+                                    const t = (timelines[dateColumn] || {})[period];
+                                    if (!t) return null;
+                                    const dated = t.Rows.reduce((a, b) => a + b, 0);
+                                    const what = measureName(measure, column);
+                                    let note = 'Based on ' + fmt(dated) + (dated === rowCount ? ' rows.' : ' of ' + fmt(rowCount) + ' rows. The others have no readable date.');
+                                    if (t.Rows.includes(0)) note += ' A gap means there are no rows for that ' + period.toLowerCase() + '.';
+                                    return {
+                                        type: 'bar', barWidth: 48,
+                                        title: what + ' per ' + period.toLowerCase(),
+                                        labels: t.Names, values: groupsOf(t, measure, column).map(g => valueOf(g, measure)),
+                                        xTitle: dateColumn, yTitle: what, wholeNumbers: measure === 'rows', note
+                                    };
+                                }
+
+                                // Offers the periods that fit this date column. Months are the default
+                                // unless everything falls in a single month.
+                                function fillPeriods() {
+                                    const available = timelines[dateEl.value] || {};
+                                    const count = p => available[p] ? available[p].Names.length : 0;
+                                    const best = count('Month') > 1 || !count('Day') ? (count('Month') ? 'Month' : 'Year') : 'Day';
+                                    periodEl.replaceChildren(...['Day', 'Month', 'Year'].filter(count)
+                                        .map(p => new Option(p, p, false, p === best)));
+                                }
+
+                                // One bar per category, largest first (years in order); the long tail is grouped as "Other".
                                 function bar(category, measure, column) {
                                     const c = categories[category];
                                     if (!c) return null;
-                                    const value = g => measure === 'rows' ? g.rows
-                                        : measure === 'total' ? (g.n ? g.sum : null)
-                                        : (g.n && g.sum !== null ? g.sum / g.n : null);
-
-                                    let groups = c.Names.map((name, i) => ({
-                                        name, rows: c.Rows[i],
-                                        sum: measure === 'rows' ? 0 : c.Sums[column][i],
-                                        n: measure === 'rows' ? 0 : c.ValueCounts[column][i]
-                                    })).sort((a, b) => (value(b) ?? -Infinity) - (value(a) ?? -Infinity));
+                                    const value = g => valueOf(g, measure);
+                                    const years = yearColumns.includes(category);
+                                    let groups = groupsOf(c, measure, column).sort(years
+                                        ? (a, b) => (parseInt(a.name) || Infinity) - (parseInt(b.name) || Infinity)
+                                        : (a, b) => (value(b) ?? -Infinity) - (value(a) ?? -Infinity));
 
                                     let note = 'Based on all ' + fmt(rowCount) + ' rows.';
-                                    if (groups.length > MAX_BARS) {
+                                    if (!years && groups.length > MAX_BARS) {
                                         const rest = groups.slice(MAX_BARS - 1);
                                         groups = groups.slice(0, MAX_BARS - 1);
                                         groups.push(rest.reduce((t, g) => ({
@@ -166,8 +223,7 @@
                                         note += ' The ' + (MAX_BARS - 1) + ' highest are shown; the rest are combined as "Other".';
                                     }
 
-                                    const what = measure === 'rows' ? 'Number of rows'
-                                        : (measure === 'total' ? 'Total ' : 'Average ') + column;
+                                    const what = measureName(measure, column);
                                     return {
                                         type: 'bar', horizontal: true,
                                         title: what + ' per ' + category,
@@ -196,18 +252,21 @@
                                     // Adding up percentages means nothing, so only offer their average.
                                     const total = measureEl.querySelector('[value="total"]');
                                     if (total) {
-                                        total.disabled = percentColumns.includes(columnEl.value);
-                                        if (total.disabled && measureEl.value === 'total') measureEl.value = 'average';
+                                        const percent = percentColumns.includes(columnEl.value);
+                                        if (percent && measureEl.value === 'total') measureEl.value = 'average';
+                                        // Counting rows hides the column choice, so "Total" must stay reachable there.
+                                        total.disabled = percent && measureEl.value === 'average';
                                     }
                                     const measure = measureEl.value;
 
                                     // Show only the choices that apply to this chart.
                                     document.querySelectorAll('[data-charts]').forEach(el => {
-                                        el.hidden = el.dataset.charts !== type;
+                                        el.hidden = !el.dataset.charts.split(' ').includes(type);
                                     });
-                                    byId('chartColumnGroup').hidden = type === 'bar' && measure === 'rows';
+                                    byId('chartColumnGroup').hidden = (type === 'bar' || type === 'time') && measure === 'rows';
 
                                     const spec = type === 'bar' ? bar(categoryEl.value, measure, columnEl.value)
+                                        : type === 'time' ? time(dateEl.value, periodEl.value, measure, columnEl.value)
                                         : type === 'line' ? line(columnEl.value)
                                         : histogram(columnEl.value);
 
@@ -248,7 +307,7 @@
                                                 ...(spec.type === 'line'
                                                     ? { borderWidth: 2, pointRadius: spec.labels.length > 40 ? 2 : 4 }
                                                     : {
-                                                        borderWidth: 0, borderRadius: 4, maxBarThickness: spec.histogram ? undefined : 24,
+                                                        borderWidth: 0, borderRadius: 4, maxBarThickness: spec.histogram ? undefined : spec.barWidth || 24,
                                                         categoryPercentage: spec.histogram ? 1 : 0.8,
                                                         barPercentage: spec.histogram ? 0.97 : 0.9
                                                     })
@@ -277,7 +336,9 @@
                                     });
                                 }
 
-                                [typeEl, measureEl, columnEl, categoryEl].forEach(el => el.addEventListener('change', render));
+                                dateEl.addEventListener('change', fillPeriods); // before render, so it sees the new periods
+                                fillPeriods();
+                                [typeEl, measureEl, columnEl, categoryEl, periodEl, dateEl].forEach(el => el.addEventListener('change', render));
                                 render();
 
                                 // Canvas text doesn't update by itself when the page font arrives.
@@ -293,7 +354,7 @@
                     }
                     else
                     {
-                        <div class="text-muted">This file has no numbers or repeated categories to chart.</div>
+                        <div class="text-muted">This file has no numbers, dates or repeated categories to chart.</div>
                     }
                 </div>
             </section>
@@ -316,7 +377,7 @@
                         }
                         else
                         {
-                            <text>AI writes a short summary from the statistics on this page and the first five rows.</text>
+                            <text>AI writes a short summary from the statistics and totals on this page and the first five rows. Phone numbers, emails and ID numbers are left out.</text>
                         }
                     </p>
                 </div>
@@ -354,7 +415,7 @@
         </div>
     </section>
 
-    @if (Model.NumericStats.Any() || Model.TextStats.Any())
+    @if (Model.NumericStats.Any() || Model.TextStats.Any() || Model.DateStats.Any())
     {
         <section class="panel mt-4">
             <div class="panel-head">
@@ -399,6 +460,34 @@
                     </div>
                     <div class="table-note">
                         Outliers are values far outside the middle half of the column (more than 1.5 × the interquartile range).
+                    </div>
+                }
+                @if (Model.DateStats.Any())
+                {
+                    <div class="table-scroll">
+                        <table id="dateStatsTable" class="table data-table">
+                            <thead class="sticky-top">
+                                <tr>
+                                    <th>Date column</th>
+                                    <th class="text-end">Values</th>
+                                    <th class="text-end">First</th>
+                                    <th class="text-end">Last</th>
+                                    <th class="text-end">Days covered</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var stat in Model.DateStats)
+                                {
+                                    <tr>
+                                        <td>@stat.Column</td>
+                                        <td class="text-end">@stat.Count</td>
+                                        <td class="text-end">@stat.First</td>
+                                        <td class="text-end">@stat.Last</td>
+                                        <td class="text-end">@(stat.Days > 0 ? DatasetStatistics.Format(stat.Days) : "—")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
                     </div>
                 }
                 @if (Model.TextStats.Any())
@@ -529,9 +618,12 @@
                         numericColumns: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.NumericColumns)),
                         textColumns: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.TextColumns)),
                         missingValuesPerColumn: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.MissingValuesPerColumn)),
+                        unreadablePerColumn: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.UnreadablePerColumn)),
                         numericStats: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.NumericStats)),
-                        textStats: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.TextStats)),
-                        sampleRows: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.PreviewRows))
+                        textStats: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.InsightTextStats)),
+                        dateStats: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.DateStats)),
+                        breakdowns: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Breakdowns)),
+                        sampleRows: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.InsightRows))
                         };
 
                     btn.addEventListener('click', async function () {
@@ -589,6 +681,7 @@
                         totalMissing: @Model.TotalMissingValues,
                         numericColumns: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.NumericColumns)),
                         textColumns: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.TextColumns)),
+                        dateColumns: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.DateColumns)),
                         missingPerColumn: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.MissingValuesPerColumn))
                     };
 
@@ -607,7 +700,7 @@
 
                         const insightsEl = document.getElementById('insightsOutput');
                         const parts = {
-                            tables: ['numericStatsTable', 'textStatsTable']
+                            tables: ['numericStatsTable', 'dateStatsTable', 'textStatsTable']
                                 .map(id => document.getElementById(id)).filter(Boolean),
                             chart: typeof window.__getChartImage === 'function' && window.__getChartImage()
                                 ? document.getElementById('mainChart') : null,
@@ -655,7 +748,7 @@
                         ).join('');
 
                         // Reuse the statistics tables already on the page (values are encoded there).
-                        const statsHtml = ['numericStatsTable', 'textStatsTable']
+                        const statsHtml = ['numericStatsTable', 'dateStatsTable', 'textStatsTable']
                             .map(id => document.getElementById(id))
                             .filter(Boolean)
                             .map(t => t.outerHTML)
@@ -691,12 +784,13 @@
           <h2>Overview</h2>
           <span class="stat"><b>${report.rowCount}</b> rows</span>
           <span class="stat"><b>${report.columnCount}</b> columns</span>
-          <span class="stat"><b>${report.totalMissing}</b> missing values</span>
+          <span class="stat"><b>${report.totalMissing}</b> missing ${report.totalMissing === 1 ? 'value' : 'values'}</span>
 
           <h2>Columns</h2>
           <div style="font-size:13px;">
             <b>Numeric:</b> ${report.numericColumns.map(esc).join(', ') || '—'}<br>
             <b>Text:</b> ${report.textColumns.map(esc).join(', ') || '—'}
+            ${report.dateColumns.length ? `<br><b>Date:</b> ${report.dateColumns.map(esc).join(', ')}` : ''}
           </div>
 
           ${statsHtml ? `<h2>Statistics</h2>${statsHtml}` : ''}

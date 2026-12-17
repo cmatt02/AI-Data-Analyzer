@@ -42,7 +42,7 @@ namespace AI_Data_Analyzer.Controllers
             var payload = new
             {
                 model,
-                max_tokens = 800,
+                max_tokens = 1200,
                 messages = new[]
                 {
                     new { role = "user", content = InsightsPrompt.Build(req) }

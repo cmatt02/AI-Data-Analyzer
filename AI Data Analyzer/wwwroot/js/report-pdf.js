@@ -48,7 +48,7 @@ window.reportPdf = (function () {
     const tableRows = table => Array.from(table.rows, row => Array.from(row.cells, cell => clean(cell.textContent)));
 
     /**
-     * report: { fileName, rowCount, columnCount, totalMissing, numericColumns, textColumns, missingPerColumn }
+     * report: { fileName, rowCount, columnCount, totalMissing, numericColumns, textColumns, dateColumns, missingPerColumn }
      * parts:  { tables: [HTMLTableElement], chart: HTMLCanvasElement | null, insights: HTMLElement | null }
      */
     async function download(report, parts) {
@@ -153,9 +153,10 @@ window.reportPdf = (function () {
         write(report.fileName + ' · generated ' + new Date().toLocaleString(), { size: 9, color: 100 });
 
         heading('Overview');
-        write(report.rowCount + ' rows, ' + report.columnCount + ' columns, ' + report.totalMissing + ' missing values');
+        write(report.rowCount + ' rows, ' + report.columnCount + ' columns, ' + report.totalMissing + (report.totalMissing === 1 ? ' missing value' : ' missing values'));
         write('Numeric columns: ' + (report.numericColumns.join(', ') || '—'));
         write('Text columns: ' + (report.textColumns.join(', ') || '—'));
+        if (report.dateColumns.length > 0) write('Date columns: ' + report.dateColumns.join(', '));
 
         if (parts.tables.length > 0) {
             heading('Statistics');
